@@ -88,15 +88,27 @@ func run() -> void:
 	equipment.set_shutter(false)
 	equipment.toggle_drive()
 	equipment.set_shutter(true)
-	for index in range(35):
-		equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)
+	for index in range(30):
+		equipment.update_pose(1.0 / 60.0, 0, Vector2.ZERO, player.camera)
+	expect(29 - equipment.remaining in [5, 6], "automatic capture targets ten exposures per second")
+	expect(equipment.prop.recoil > 0.0, "the burst moves the camera on its recoil spring")
+	for index in range(184):
+		equipment.update_pose(1.0 / 60.0, 0, Vector2.ZERO, player.camera)
 	expect(equipment.remaining == 0, "full-auto stops after the thirtieth exposure")
+	expect(equipment.prop.lcd_capacity.text == "SD 00/30", "the rear LCD shows an empty card")
 	equipment.set_shutter(false)
 	equipment.start_reload()
-	equipment.update_pose(1.02, 0, Vector2.ZERO, player.camera)
-	expect(equipment.remaining == 0 and equipment.prop.card.visible, "reload shows the blue card before refilling")
-	equipment.update_pose(1.66, 0, Vector2.ZERO, player.camera)
+	equipment.update_pose(0.81, 0, Vector2.ZERO, player.camera)
+	expect(equipment.remaining == 0 and equipment.prop.card.visible, "reload shows the ejected blue card before refilling")
+	expect(equipment.prop.card.position.x < -0.20 and equipment.prop.card_door.rotation.y > 1.0, "the door and card open on the left")
+	equipment.update_pose(0.34, 0, Vector2.ZERO, player.camera)
+	expect(equipment.dropped_cards.size() == 1, "the old card is released into the world once")
+	await create_timer(0.74).timeout
+	if not equipment.dropped_cards.is_empty():
+		expect(equipment.dropped_cards[0].global_position.y < 0.30, "the spent card falls onto the floor")
+	equipment.update_pose(2.0, 0, Vector2.ZERO, player.camera)
 	expect(not equipment.reloading and equipment.remaining == 30, "the completed swap refills the card")
+	expect(equipment.prop.lcd_capacity.text == "SD 30/30", "the LCD updates after the swap")
 	game.handle_command("pause")
 	expect(game.screen == "pause" and not player.controls_active, "pause releases gameplay input")
 	press("RESUME")

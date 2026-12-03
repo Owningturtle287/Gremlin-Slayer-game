@@ -178,7 +178,7 @@ func deploy() -> void:
 	player.step.connect(audio.footstep)
 	player.equipment.mobile = player.mobile_mode or native_mobile
 	player.equipment.sound.connect(audio.play_cue)
-	player.equipment.photograph.connect(save_photo)
+	player.equipment.photograph.connect(save_photo, CONNECT_DEFERRED)
 	apply_preferences()
 	player.camera.make_current()
 	if is_web and platform == "desktop":
@@ -220,14 +220,15 @@ func check_orientation() -> void:
 func save_photo(exposure: Image) -> void:
 	var folder_result := DirAccess.make_dir_recursive_absolute(GALLERY_DIRECTORY)
 	if folder_result != OK:
-		player.equipment.show_notice("PHOTO STORAGE UNAVAILABLE")
+		if is_instance_valid(player):
+			player.equipment.show_notice("PHOTO STORAGE UNAVAILABLE")
 		return
 	var stamp := int(Time.get_unix_time_from_system() * 1000)
 	var path := GALLERY_DIRECTORY.path_join("exposure_%013d.jpg" % stamp)
 	while FileAccess.file_exists(path):
 		stamp += 1
 		path = GALLERY_DIRECTORY.path_join("exposure_%013d.jpg" % stamp)
-	if exposure.save_jpg(path, 0.92) != OK:
+	if exposure.save_jpg(path, 0.92) != OK and is_instance_valid(player):
 		player.equipment.show_notice("PHOTO COULD NOT BE SAVED")
 
 
@@ -288,7 +289,7 @@ func apply_preferences() -> void:
 				var usable := DisplayServer.screen_get_usable_rect(window.current_screen)
 				window.size = resolution
 				window.position = usable.position + ((usable.size - resolution) / 2).max(Vector2i.ZERO)
-	# The compatibility renderer applies MSAA directly to the 3D framebuffer.
+	station.set_quality(prefs.quality)
 	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][prefs.quality]
 	get_viewport().positional_shadow_atlas_size = [512, 1024, 2048][prefs.quality]
 	audio.set_level(prefs.volume)
@@ -297,6 +298,7 @@ func apply_preferences() -> void:
 		player.motion = float(prefs.motion)
 		player.equipment.prop.motion = float(prefs.motion)
 		player.equipment.reduced_flash = prefs.flash == 0
+		player.equipment.dynamic_shadows = prefs.quality > 0 and RenderingServer.get_current_rendering_method() == "forward_plus"
 
 
 func configure_inputs() -> void:

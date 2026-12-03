@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.2.0** · First-person survival horror in Relay Station 07.
+**v0.3.0** · First-person survival horror in Relay Station 07.
 
 [Play in your browser](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -30,9 +30,9 @@ Choose **Play → Mobile Mode or Desktop Mode → Basic Survival 100**. Deployme
 | Replace SD card | R | Reload, beside Shoot |
 | Pause | Esc | Pause |
 
-The A-30 field camera shows live video from its lens on the rear LCD. **Semi** takes one photograph per press. In **Auto**, hold Shoot to capture continuously. Each successful capture flashes and uses one of the 30 exposures on a blue SD card. Reload swaps in a fresh card and preserves earlier photographs. Open **Pause → Photographs** to view saved exposures. Aim at the station's moving inspection carriage to see continuous autofocus acquire and track a subject.
+The A-30 field camera shows live video from its lens on the rear LCD. **Semi** takes one photograph per press. In **Auto**, hold Shoot for up to ten exposures per second. Capture speed also depends on how quickly the device renders and reads back the view. The LCD shows the number of remaining exposures. Reload opens the left-side slot, ejects the used card onto the floor, and seats a fresh 30-exposure card. Open **Pause → Photographs** to view saved exposures. Aim at the station's moving inspection carriage to see continuous autofocus acquire and track a subject.
 
-Settings include shutter-flash intensity, sensitivity, graphics quality, volume, camera motion, and an FPS counter. Desktop builds also offer windowed resolutions and fullscreen.
+Settings include shutter-flash intensity, sensitivity, graphics quality, volume, camera motion, and an FPS counter. On supported desktop GPUs, the Forward+ **High** preset enables signed-distance-field global illumination and screen-space reflections. Mobile and web use the Compatibility renderer with local shadows and reflection probes. Desktop builds also offer windowed resolutions and fullscreen.
 
 ## Development
 

@@ -23,5 +23,7 @@ void fragment() {
 	float edge = smoothstep(0.39, 0.72, length(UV - 0.5)) * 0.11;
 	float glow = 0.008 * sin(UV.y * 520.0);
 	vec3 image = mix(live_view * (1.0 - edge) + vec3(0.008, 0.014, 0.016) + glow, marker, guides);
-	ALBEDO = mix(image, vec3(0.013, 0.022, 0.025), blackout * 0.94);
+	float card_plate = step(0.68, UV.x) * step(0.82, UV.y) * step(UV.x, 0.988) * step(UV.y, 0.974);
+	image = mix(image, vec3(0.019, 0.038, 0.039), card_plate * 0.90);
+	ALBEDO = mix(image, vec3(0.013, 0.022, 0.025), blackout * 0.92);
 }

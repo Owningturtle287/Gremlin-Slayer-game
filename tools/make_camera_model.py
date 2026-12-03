@@ -221,23 +221,29 @@ for index in range(8):
     block((.017, -.194 - index * .017, .428), (.084, .005, .003), black, .0014)
 for z in [.122, .191, .260, .328]:
     screw((.064, -.184, z), (1, 0, 0), .005)
-block((.101, -.227, .040), (.092, .129, .077), polymer, .014, rotation=((1, 0, 0), -.25))
+block((.127, -.214, .060), (.092, .129, .077), polymer, .014, rotation=((1, 0, 0), -.25))
 for index in range(5):
-    block((.105, -.186 - index * .015, .005), (.068, .005, .018), rubber_edge, .002)
+    block((.131, -.173 - index * .015, .025), (.068, .005, .018), rubber_edge, .002)
 block((-.039, -.176, -.147), (.152, .049, .099), rubber_edge, .012)
 for index in range(5):
     block((-.039, -.202, -.183 + index * .016), (.131, .006, .006), black, .002)
 
-# Card compartment. The hinge and card are separate animated nodes.
-block((.192, -.035, .025), (.017, .111, .089), black, .008)
-block((.202, -.037, .032), (.008, .059, .013), edge, .003)
-block((.207, -.037, .032), (.004, .049, .008), black, .001)
-barrel((.209, -.029, .076), .0042, .088, edge, (0, 1, 0), 16)
+# Port-side card well, eject spring, and the separate hinged cover.
+block((-.181, -.034, .025), (.017, .111, .095), black, .008)
+block((-.190, -.037, .029), (.008, .063, .017), edge, .003)
+block((-.195, -.037, .029), (.004, .052, .010), black, .0012)
+block((-.197, -.037, .039), (.005, .042, .004), blue_edge, .0010)
+for index in range(6):
+    block((-.197, -.056 + index * .0075, .027), (.002, .003, .004), gold, .0004)
+barrel((-.198, -.029, .080), .0042, .089, edge, (0, 1, 0), 20)
+for y in [-.076, .013]:
+    screw((-.200, y, .068), (-1, 0, 0), .0032)
 group = "CardDoor"
-block((.213, -.030, .037), (.014, .100, .075), shell, .007)
-block((.221, -.018, .043), (.005, .056, .045), rubber, .005)
+block((-.203, -.030, .039), (.014, .100, .078), shell, .007)
+block((-.211, -.018, .043), (.005, .056, .046), rubber, .005)
+block((-.210, -.077, .031), (.006, .005, .055), edge, .0010)
 for n in range(5):
-    block((.224, -.019 + n * .006, .036), (.003, .0025, .028), rubber_edge, .001)
+    block((-.214, -.019 + n * .006, .036), (.003, .0025, .028), rubber_edge, .001)
 group = "BlueCard"
 # This fictional card is blue with a clipped corner and exposed contacts.
 points = [(-.042, -.023), (.042, -.023), (.042, .013), (.030, .025), (-.042, .025)]
@@ -261,7 +267,7 @@ for index in range(7):
 
 pivots = {
     "CameraBody": (0, 0, 0),
-    "CardDoor": (.209, -.029, .076),
+    "CardDoor": (-.198, -.029, .080),
     "BlueCard": (0, 0, 0),
     "DriveDial": (-.115, .120, .010),
     "FlashEmitter": (0, 0, 0),

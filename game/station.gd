@@ -20,6 +20,8 @@ var blue: StandardMaterial3D
 var amber: StandardMaterial3D
 var geometry_parent: Node3D
 var fixtures: Array[OmniLight3D] = []
+var key_lights: Array[SpotLight3D] = []
+var probes: Array[ReflectionProbe] = []
 var environment: Environment
 var elapsed := 0.0
 var meshes := {}
@@ -28,7 +30,7 @@ var meshes := {}
 func _ready() -> void:
 	wall = surface(Color("#697375"), 0.92, 0.0, CONCRETE, NORMAL)
 	stripe = surface(Color("#3d5451"), 0.87, 0.0, CONCRETE, NORMAL)
-	floor_material = surface(Color("#57595b"), 0.7, 0.15, CONCRETE, NORMAL)
+	floor_material = surface(Color("#4b5659"), 0.47, 0.20, CONCRETE, NORMAL)
 	black = surface(Color("#232b2c"), 0.79, 0.38, STEEL)
 	steel = surface(Color("#5f6a68"), 0.57, 0.5, STEEL)
 	bolt = surface(Color("#8b9590"), 0.53, 0.5, STEEL)
@@ -41,6 +43,8 @@ func _ready() -> void:
 	build_corridor()
 	build_crossroads()
 	build_inspection_carriage()
+	add_reflections(Vector3(0, 1.57, -2.9), Vector3(7.2, 3.60, 16.1))
+	add_reflections(Vector3(0, 1.57, -16.1), Vector3(19.1, 3.60, 9.7))
 
 
 func _process(delta: float) -> void:
@@ -66,6 +70,62 @@ func make_environment() -> void:
 	environment.fog_sky_affect = 0.0
 	world.environment = environment
 	add_child(world)
+
+
+func set_quality(quality: int) -> void:
+	var forward := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var enhanced := forward and quality > 0
+	var high := forward and quality == 2
+	environment.ssao_enabled = enhanced
+	environment.ssao_radius = 0.82
+	environment.ssao_intensity = 1.75
+	environment.ssao_light_affect = 0.15
+	environment.ssil_enabled = enhanced
+	environment.ssil_radius = 1.36
+	environment.ssil_intensity = 0.76
+	environment.ssr_enabled = high
+	environment.sdfgi_enabled = high
+	environment.sdfgi_min_cell_size = 0.22
+	environment.sdfgi_energy = 0.75
+	environment.glow_enabled = enhanced
+	environment.glow_intensity = 0.30
+	environment.glow_bloom = 0.025
+	for light in key_lights:
+		light.shadow_enabled = quality > 0 or light == key_lights[0]
+	for probe in probes:
+		probe.intensity = 0.70 if enhanced else 0.43
+
+
+func add_reflections(pos: Vector3, bounds: Vector3) -> void:
+	var probe := ReflectionProbe.new()
+	probe.position = pos
+	probe.size = bounds
+	probe.origin_offset.y = -0.35
+	probe.cull_mask = 1
+	probe.max_distance = 24.0
+	probe.box_projection = true
+	probe.interior = true
+	probe.intensity = 0.43
+	add_child(probe)
+	probes.append(probe)
+
+
+func add_key_light(pos: Vector3, alarm: bool) -> void:
+	var spot := SpotLight3D.new()
+	spot.position = pos + Vector3(0.0, -0.22, 0.0)
+	spot.rotation.x = -PI * 0.5
+	spot.light_color = Color("#ff8d6c") if alarm else Color("#bcdbe5")
+	spot.light_energy = 3.05 if alarm else 2.55
+	spot.light_size = 0.27
+	spot.light_cull_mask = 1
+	spot.spot_range = 8.0
+	spot.spot_angle = 59.0 if alarm else 52.0
+	spot.spot_angle_attenuation = 1.34
+	spot.spot_attenuation = 1.2
+	spot.shadow_bias = 0.074
+	spot.shadow_normal_bias = 0.95
+	add_child(spot)
+	key_lights.append(spot)
 
 
 func build_corridor() -> void:
@@ -207,6 +267,9 @@ func fixture(pos: Vector3, alarm: bool) -> void:
 	add_child(light)
 	if is_equal_approx(pos.z, -0.2) or is_equal_approx(pos.z, -10.68):
 		fixtures.append(light)
+		add_key_light(pos, alarm)
+	elif is_equal_approx(pos.z, -6.9):
+		add_key_light(pos, false)
 
 
 func world_sign(pos: Vector3, yaw: float, words: String, size: int) -> void:
@@ -280,6 +343,7 @@ func box(pos: Vector3, size: Vector3, material: Material, solid := false, yaw :=
 	var object := MeshInstance3D.new()
 	object.mesh = meshes[key]
 	object.material_override = material
+	object.gi_mode = GeometryInstance3D.GI_MODE_STATIC if not geometry_parent else GeometryInstance3D.GI_MODE_DISABLED
 	object.position = pos
 	object.rotation.y = yaw
 	(geometry_parent if geometry_parent else self).add_child(object)

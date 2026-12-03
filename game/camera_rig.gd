@@ -5,16 +5,20 @@ signal photograph(image: Image)
 
 const PROP = preload("res://game/camera_prop.gd")
 const CAPACITY := 30
-const RECYCLE := 0.37
-const RELOAD_LENGTH := 2.62
-const FLASH_LENGTH := 0.093
+const SEMI_RECYCLE := 0.19
+const AUTO_RECYCLE := 0.1
+const RELOAD_LENGTH := 2.75
+const FLASH_LENGTH := 0.071
 const TARGET_GROUP := "photo_focus_targets"
-const RELOAD_CUES := [[0.23, "latch"], [0.36, "eject"], [0.79, "insert"], [0.88, "close"]]
+const RELOAD_CUES := [[0.154, "latch"], [0.235, "eject"], [0.769, "insert"], [0.856, "close"]]
 
 var prop: Node3D
 var sensor_view: SubViewport
 var sensor: Camera3D
 var photo_flash: SpotLight3D
+var flash_spill: OmniLight3D
+var dropped_cards: Array[RigidBody3D] = []
+var dynamic_shadows := false
 var assist: SpotLight3D
 var photo_pending := false
 var render_preview := true
@@ -32,6 +36,7 @@ var reload_phase := 0.0
 var next_cue := 0
 var recovery := 0.0
 var flash_time := 0.0
+var burst_light := 0.0
 var preview_delay := 0.0
 var focus_delay := 0.0
 var focus_target: Node3D
@@ -61,7 +66,27 @@ func _ready() -> void:
 	sensor.make_current()
 	if render_preview:
 		prop.lcd.set_shader_parameter("feed", sensor_view.get_texture())
-	photo_flash = lamp(prop.emitter, Color("#e8f1ff"), 29.0, 54.0)
+	var station_environment := get_world_3d().environment
+	if station_environment != null and RenderingServer.get_current_rendering_method() == "forward_plus":
+		# The small optical viewport reuses the scene lights without duplicating
+		# the player viewport's expensive indirect lighting and reflections.
+		sensor.environment = station_environment.duplicate() as Environment
+		sensor.environment.sdfgi_enabled = false
+		sensor.environment.ssao_enabled = false
+		sensor.environment.ssil_enabled = false
+		sensor.environment.ssr_enabled = false
+		sensor.environment.volumetric_fog_enabled = false
+	photo_flash = lamp(prop.emitter, Color("#edf4ff"), 30.0, 49.0)
+	photo_flash.light_size = 0.052
+	photo_flash.shadow_bias = 0.065
+	photo_flash.shadow_normal_bias = 1.10
+	flash_spill = OmniLight3D.new()
+	flash_spill.light_cull_mask = 1
+	flash_spill.light_color = Color("#c2d5ef")
+	flash_spill.omni_range = 7.5
+	flash_spill.omni_attenuation = 1.73
+	flash_spill.visible = false
+	prop.emitter.add_child(flash_spill)
 	assist = lamp(prop.lens, Color("#d1e1dc"), 22.0, 29.0)
 
 
@@ -88,6 +113,8 @@ func set_live(enabled: bool) -> void:
 	preview_delay = 0.0
 	if not enabled:
 		photo_flash.hide()
+		flash_spill.hide()
+		burst_light = 0.0
 		assist.hide()
 		if not photo_pending:
 			sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -125,19 +152,21 @@ func start_reload() -> void:
 
 func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> void:
 	aiming = aim_requested and not reloading
-	recovery = maxf(0.0, recovery - delta)
+	recovery = maxf(-AUTO_RECYCLE, recovery - delta)
 	flash_time = maxf(0.0, flash_time - delta)
 	notice_time = maxf(0.0, notice_time - delta)
 	preview_delay -= delta
+	var old_phase := reload_phase
 	advance_reload(delta)
 	if not reloading and (shutter_queued or (automatic and shutter_held and remaining > 0)):
 		try_capture()
 	var pulse := clampf(flash_time / FLASH_LENGTH, 0.0, 1.0)
-	photo_flash.light_energy = pulse * (6.5 if reduced_flash else 31.0)
-	photo_flash.visible = flash_time > 0.0
-	assist.light_energy = 0.32 if aiming else 0.17
+	update_flash(delta, pulse)
+	assist.light_energy = 0.42 if aiming else 0.20
 	assist.visible = not reloading
 	prop.update_pose(delta, pace, look, aiming, reload_phase, automatic, remaining, pulse)
+	if old_phase < PROP.DROP_PHASE and reload_phase >= PROP.DROP_PHASE:
+		drop_used_card(eye)
 	sensor.global_transform = prop.lens.global_transform
 	if not reloading:
 		# Converge the optics with the center sight at station distances.
@@ -148,6 +177,62 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	assist.global_basis = sensor.global_basis
 	update_focus_display(delta)
 	update_sensor(pulse)
+
+
+func update_flash(delta: float, pulse: float) -> void:
+	# Keep a rapid burst localized and feather the light between pulses.
+	# Single exposures can use a harder main flash and a slower bounce.
+	var continuous := automatic and shutter_held and (remaining > 0 or pulse > 0.0)
+	var target := (0.70 if reduced_flash else 2.6) if continuous else 0.0
+	burst_light = lerpf(burst_light, target, 1.0 - exp(-22.0 * delta))
+	var core := (0.65 if automatic else 4.7) if reduced_flash else (1.75 if automatic else 28.0)
+	var spill := (0.25 if automatic else 1.6) if reduced_flash else (0.85 if automatic else 6.9)
+	photo_flash.light_energy = burst_light + core * pulse * pulse
+	flash_spill.light_energy = burst_light * 0.43 + spill * pow(pulse, 0.65)
+	photo_flash.visible = photo_flash.light_energy > 0.035
+	flash_spill.visible = flash_spill.light_energy > 0.035
+	photo_flash.shadow_enabled = dynamic_shadows and not automatic
+
+
+func drop_used_card(eye: Camera3D) -> void:
+	var card := RigidBody3D.new()
+	card.name = "SpentSDCard"
+	card.top_level = true
+	card.mass = 0.012
+	card.collision_layer = 0
+	card.collision_mask = 1
+	card.continuous_cd = true
+	card.linear_damp = 0.35
+	card.angular_damp = 0.85
+	card.contact_monitor = true
+	card.max_contacts_reported = 2
+	var hitbox := CollisionShape3D.new()
+	var shell := BoxShape3D.new()
+	shell.size = Vector3(0.081, 0.047, 0.011)
+	hitbox.shape = shell
+	card.add_child(hitbox)
+	var model := prop.card.duplicate() as Node3D
+	model.transform = Transform3D.IDENTITY
+	model.show()
+	card.add_child(model)
+	for mesh in model.find_children("*", "GeometryInstance3D", true, false):
+		mesh.layers = 1
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(card)
+	var launch := Transform3D(Basis.from_euler(Vector3(-0.16, -0.31, 0.16)), PROP.CARD_RELEASE)
+	card.global_transform = prop.frame.global_transform * launch
+	card.reset_physics_interpolation()
+	card.linear_velocity = -eye.global_basis.z * 1.65 - eye.global_basis.x * 0.40 + Vector3.UP * 0.16
+	card.angular_velocity = eye.global_basis.x * 10.0 + eye.global_basis.y * 6.0
+	card.body_entered.connect(func(_body: Node) -> void: sound.emit("card_hit"), CONNECT_ONE_SHOT)
+	dropped_cards.append(card)
+	if dropped_cards.size() > 6:
+		dropped_cards.pop_front().queue_free()
+
+
+func view_pitch() -> float:
+	var dip := smoothstep(0.23, 0.47, reload_phase) * (1.0 - smoothstep(0.56, 0.76, reload_phase))
+	return prop.recoil * 0.28 - dip * 0.195
 
 
 func advance_reload(delta: float) -> void:
@@ -166,13 +251,14 @@ func advance_reload(delta: float) -> void:
 func try_capture() -> void:
 	if recovery > 0.0 or photo_pending:
 		return
+	var first_in_burst := shutter_queued
 	shutter_queued = false
 	if remaining <= 0:
 		show_notice("SD CARD FULL")
 		sound.emit("empty")
 		return
 	remaining -= 1
-	recovery = RECYCLE
+	recovery = SEMI_RECYCLE if not automatic else (AUTO_RECYCLE if first_in_burst else maxf(0.0, recovery + AUTO_RECYCLE))
 	flash_time = FLASH_LENGTH
 	photo_pending = render_preview
 	prop.on_capture()
@@ -182,7 +268,8 @@ func try_capture() -> void:
 
 
 func update_sensor(pulse: float) -> void:
-	prop.lcd.set_shader_parameter("blackout", pulse * 0.55 if not reduced_flash else pulse * 0.21)
+	var curtain := 0.075 if automatic else (0.21 if reduced_flash else 0.43)
+	prop.lcd.set_shader_parameter("blackout", pulse * curtain)
 	if not render_preview or (preview_delay > 0.0 and not photo_pending):
 		return
 	preview_delay = 0.050 if mobile else 0.029

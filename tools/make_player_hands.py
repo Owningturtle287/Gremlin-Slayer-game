@@ -47,7 +47,7 @@ def shader(name, color, roughness, vertex_color=False):
 
 
 cloth = shader("Olive slate twill", (.08, .094, .076), .87, True)
-cuff = shader("Elastic cuff", (.026, .032, .027), .88)
+cuff = shader("Elastic cuff", (.036, .041, .039), .87)
 seam = shader("Sewn seam", (.05, .060, .051), .9)
 
 parts = []
@@ -182,10 +182,10 @@ def distance_to(segment, point):
 
 
 def color_skin(x, y, z):
-    grain = .027 * math.sin(x * 740 + y * 261 + z * 550) * math.sin(y * 990 - z * 312)
-    darker = .08 * (1 - max(0, min(1, (z + .018) / .029)))
-    warmth = .035 if y > .105 else 0
-    return (.425 + grain - darker + warmth, .218 + .64 * grain - darker, .143 + .47 * grain - .82 * darker, 1.0)
+    grain = .011 * math.sin(x * 740 + y * 261 + z * 550) * math.sin(y * 990 - z * 312)
+    darker = .028 * (1 - max(0, min(1, (z + .018) / .029)))
+    warmth = .025 if y > .105 else 0
+    return (.426 + grain - darker + warmth, .313 + .78 * grain - darker, .253 + .58 * grain - .79 * darker, 1.0)
 
 
 def skin_weights(point):
@@ -258,7 +258,7 @@ for j in range(rings):
         fold = (.0025 * math.sin(a * 7 + t * 17) + .0018 * math.sin(a * 10 - t * 26))
         fold *= (.2 + .8 * min(1, t * 6))
         if j < 4:
-            fold = .0011 * math.sin(a * 20) + (.0013 if j in (1, 3) else 0)
+            fold = .00073 * math.sin(a * 20) + (.0009 if j in (1, 3) else 0)
         rx = .033 + .027 * math.sin(t * math.pi * .51) + fold
         rz = .029 + .024 * math.sin(t * math.pi * .51) + fold
         verts.append((rx * math.cos(a), y, rz * math.sin(a)))
@@ -298,8 +298,8 @@ def write_hand_glb():
 
     for name, color, roughness in [
         ("Tonal skin", (1, 1, 1, 1), .63),
-        ("Semi-matte fingernails", (.50, .294, .228, 1), .44),
-        ("Fingernail tips", (.66, .461, .389, 1), .54)
+        ("Semi-matte fingernails", (.465, .351, .308, 1), .53),
+        ("Fingernail tips", (.536, .448, .408, 1), .56)
     ]:
         doc["materials"].append({"name": name, "pbrMetallicRoughness": {
             "baseColorFactor": color, "metallicFactor": 0.0, "roughnessFactor": roughness}})

@@ -21,7 +21,7 @@ func _ready() -> void:
 	add_child(foley)
 	loop.stream = make_sound("room", 2.0, 17)
 	for cue in [["shutter", 0.156], ["empty", 0.087], ["mode", 0.080], ["focus_lock", 0.094],
-		["latch", 0.089], ["eject", 0.145], ["insert", 0.164], ["close", 0.130]]:
+		["latch", 0.089], ["eject", 0.145], ["insert", 0.164], ["close", 0.130], ["card_hit", 0.14]]:
 		camera_cues[cue[0]] = make_sound(cue[0], cue[1], 40 + camera_cues.size() * 13)
 	for index in range(5):
 		steps.append(make_sound("step", 0.18, 99 + index))
@@ -85,6 +85,8 @@ func make_sound(kind: String, seconds: float, seed_value: int) -> AudioStreamWAV
 				wave = impact(time, 0.008, 750.0, noise) * 0.46 + impact(time, 0.048, 550.0, noise) * 0.49
 			"insert":
 				wave = impact(time, 0.010, 420.0, noise) * 0.27 + impact(time, 0.070, 780.0, noise) * 0.56
+			"card_hit":
+				wave = impact(time, 0.001, 1280.0, noise) * 0.37 + impact(time, 0.037, 1030.0, noise) * 0.20
 			"latch", "mode":
 				wave = impact(time, 0.008, 940.0, noise) * 0.46
 			"empty":

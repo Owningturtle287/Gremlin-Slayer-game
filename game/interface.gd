@@ -273,7 +273,7 @@ func set_fade(strength: float) -> void:
 
 func remove_menu() -> void:
 	if is_instance_valid(menu):
-		root.remove_child(menu)
+		menu.hide()
 		menu.queue_free()
 	menu = null
 	count = null

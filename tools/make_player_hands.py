@@ -226,7 +226,7 @@ for name, coordinates in DIGITS.items():
         narrow = (.60 + .36 * math.sin(math.pi * t * .80))
         for i in range(columns):
             edge = (i / (columns - 1) - .5) * 2
-            p = first + direction * (length * (.40 + .58 * t))
+            p = first + direction * (length * (.39 + .54 * t))
             if j == rows - 1:
                 p -= direction * (edge * edge) * .0019
             p += across * (edge * radius * .64 * narrow)
@@ -289,17 +289,19 @@ bpy.ops.export_scene.gltf(filepath=str(OUT / "sleeve.glb"), export_format="GLB",
                           export_texcoords=False, export_animations=False)
 # Write standard glTF skinning directly so the three joint weights on each
 # finger remain identical across Blender versions and Godot's importer.
-def write_hand_glb():
+def write_hand_glb(filename, left=False):
     basis = Matrix(((1, 0, 0), (0, 0, 1), (0, -1, 0)))
+    mirror = Matrix.Diagonal(Vector((-1 if left else 1, 1, 1)))
+    geometry_basis = mirror @ basis
     nodes = [{"name": "HandSkeleton", "children": [1]}]
     doc = {"asset": {"version": "2.0", "generator": "Gremlin Slayer hand authoring"},
            "scenes": [{"nodes": [0]}], "scene": 0, "nodes": nodes, "meshes": [],
            "buffers": [{}], "bufferViews": [], "accessors": [], "skins": [], "materials": []}
 
     for name, color, roughness in [
-        ("Tonal skin", (1, 1, 1, 1), .63),
-        ("Semi-matte fingernails", (.465, .351, .308, 1), .53),
-        ("Fingernail tips", (.536, .448, .408, 1), .56)
+        ("Tonal skin", (1, 1, 1, 1), .69),
+        ("Semi-matte fingernails", (.402, .297, .255, 1), .65),
+        ("Fingernail tips", (.439, .337, .296, 1), .68)
     ]:
         doc["materials"].append({"name": name, "pbrMetallicRoughness": {
             "baseColorFactor": color, "metallicFactor": 0.0, "roughnessFactor": roughness}})
@@ -324,8 +326,9 @@ def write_hand_glb():
     matrices = []
     for name, (head, tail), parent in zip(bone_names, bone_ranges, parent_indices):
         rotation = (tail - head).to_track_quat("Y", "Z").to_matrix()
-        matrix = (basis @ rotation).to_4x4()
-        matrix.translation = basis @ head
+        # Reflect the bone in both spaces so the left bind pose stays right-handed.
+        matrix = (geometry_basis @ rotation @ mirror).to_4x4()
+        matrix.translation = geometry_basis @ head
         local = matrices[parent].inverted() @ matrix if parent >= 0 else matrix
         node_index = len(nodes)
         q = local.to_quaternion()
@@ -340,8 +343,8 @@ def write_hand_glb():
     def mesh(obj, joint=-1, tip_start=-1):
         source = obj.data
         source.calc_loop_triangles()
-        points = np.array([list(basis @ v.co) for v in source.vertices], dtype="<f4")
-        normals = np.array([list(basis @ v.normal) for v in source.vertices], dtype="<f4")
+        points = np.array([list(geometry_basis @ v.co) for v in source.vertices], dtype="<f4")
+        normals = np.array([list(geometry_basis @ v.normal) for v in source.vertices], dtype="<f4")
         weighting = [skin_weights(v.co) if joint < 0 else ([joint, 0, 0, 0], [1, 0, 0, 0])
                      for v in source.vertices]
         joints = np.array([w[0] for w in weighting], dtype=np.uint8)
@@ -355,7 +358,8 @@ def write_hand_glb():
             attrs["COLOR_0"] = accessor(rgba, "VEC4", 5121, normalized=True)
         for triangle in source.loop_triangles:
             material = 0 if joint < 0 else (2 if triangle.polygon_index >= tip_start else 1)
-            material_indices.setdefault(material, []).extend(triangle.vertices)
+            winding = list(triangle.vertices)
+            material_indices.setdefault(material, []).extend(winding[::-1] if left else winding)
         primitives = []
         for material, indices in material_indices.items():
             index_array = np.array(indices, dtype="<u2")
@@ -373,7 +377,8 @@ def write_hand_glb():
     packed_json += b" " * (-len(packed_json) % 4)
     data.extend(b"\0" * (-len(data) % 4))
     header = struct.pack("<5I", 0x46546C67, 2, 28 + len(packed_json) + len(data), len(packed_json), 0x4E4F534A)
-    (OUT / "hand.glb").write_bytes(header + packed_json + struct.pack("<2I", len(data), 0x004E4942) + data)
+    (OUT / filename).write_bytes(header + packed_json + struct.pack("<2I", len(data), 0x004E4942) + data)
 
 
-write_hand_glb()
+write_hand_glb("hand.glb")
+write_hand_glb("hand_left.glb", left=True)

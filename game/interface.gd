@@ -159,7 +159,6 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			button(column, "SETTINGS", "settings")
 			button(column, "MAIN MENU", "main")
 		"gallery":
-			kicker("RELAY OPTICS")
 			title("PHOTOGRAPHS")
 			photo_status = label("", 21, MUTED)
 			column.add_child(photo_status)

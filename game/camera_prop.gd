@@ -1,18 +1,21 @@
 extends Node3D
 
 const CAMERA_MODEL = preload("res://art/equipment/relay_camera.glb")
-const HAND_MODEL = preload("res://art/equipment/hand.glb")
-const SLEEVE_MODEL = preload("res://art/equipment/sleeve.glb")
+const RIGHT_HAND_MODEL = preload("res://art/equipment/hand.glb")
+const LEFT_HAND_MODEL = preload("res://art/equipment/hand_left.glb")
+const ARM = preload("res://game/viewmodel_arm.gd")
 const LCD = preload("res://game/lcd.gdshader")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const HIP := Vector3(0.35, -0.218, -0.994)
 const AIM := Vector3(0.046, -0.052, -0.710)
 const RIGHT_GRIP := Vector3(0.156, -0.179, 0.144)
-const SUPPORT := Vector3(-0.135, -0.185, 0.037)
+const RIGHT_GRIP_ROTATION := Vector3(0.31, 0.62, -0.84)
+const SUPPORT := Vector3(-0.116, -0.205, 0.037)
+const SUPPORT_ROTATION := Vector3(-0.34, -0.26, 2.60)
 const CARD_SLOT := Vector3(-0.156, -0.036, 0.029)
 const CARD_RELEASE := Vector3(-0.318, -0.048, 0.076)
 const DROP_PHASE := 0.365
-const GRIP := [0.54, 0.61, 0.66, 0.74, 0.49]
+const GRIP := [0.72, 0.79, 0.84, 0.87, 0.57]
 const PINCH := [0.34, 0.65, 0.75, 0.83, 0.51]
 const LATCH_HAND := [0.15, 0.64, 0.72, 0.78, 0.32]
 const RELEASE_HAND := [0.10, 0.28, 0.33, 0.40, 0.22]
@@ -21,7 +24,7 @@ const FINGERS := ["index", "middle", "ring", "little", "thumb"]
 # The left wrist follows tangible contact points on the latch, the two cards,
 # and the cage. The right hand stays anchored on the forward grip.
 const SUPPORT_KEYS := [
-	[0.00, SUPPORT, Vector3(-0.48, -0.35, 2.03)],
+	[0.00, SUPPORT, SUPPORT_ROTATION],
 	[0.083, Vector3(-0.192, -0.214, 0.114), Vector3(-0.31, -0.49, 1.87)],
 	[0.158, Vector3(-0.321, -0.094, 0.134), Vector3(-0.12, -1.21, 1.69)],
 	[0.226, Vector3(-0.325, -0.077, 0.116), Vector3(0.03, -1.33, 1.74)],
@@ -34,7 +37,7 @@ const SUPPORT_KEYS := [
 	[0.776, Vector3(-0.308, -0.087, 0.121), Vector3(-0.05, -1.23, 1.60)],
 	[0.850, Vector3(-0.320, -0.117, 0.151), Vector3(-0.16, -0.93, 1.91)],
 	[0.929, Vector3(-0.181, -0.234, 0.123), Vector3(-0.37, -0.55, 2.04)],
-	[1.00, SUPPORT, Vector3(-0.48, -0.35, 2.03)]
+	[1.00, SUPPORT, SUPPORT_ROTATION]
 ]
 const CAMERA_KEYS := [
 	[0.00, Vector3.ZERO, Vector3.ZERO],
@@ -69,8 +72,8 @@ var indicator: StandardMaterial3D
 var diffuser: StandardMaterial3D
 var right_hand: Node3D
 var left_hand: Node3D
-var right_sleeve: Node3D
-var left_sleeve: Node3D
+var right_arm: ARM
+var left_arm: ARM
 var skeletons: Array[Skeleton3D] = []
 var rests: Array[Dictionary] = []
 var bones: Array[Dictionary] = []
@@ -104,13 +107,15 @@ func _ready() -> void:
 	build_indicator(model.get_node("FlashEmitter"))
 	right_hand = build_hand(false)
 	left_hand = build_hand(true)
-	right_sleeve = SLEEVE_MODEL.instantiate()
-	left_sleeve = SLEEVE_MODEL.instantiate()
-	for sleeve in [right_sleeve, left_sleeve]:
-		add_child(sleeve)
-		set_view_layers(sleeve)
-	right_hand.position = RIGHT_GRIP
-	left_hand.position = SUPPORT
+	right_arm = ARM.new()
+	left_arm = ARM.new()
+	add_child(right_arm)
+	add_child(left_arm)
+	right_hand.transform = Transform3D(Basis.from_euler(RIGHT_GRIP_ROTATION), RIGHT_GRIP)
+	update_reload(0.0)
+	curl_hand(0, [0.40, 0.67, 0.75, 0.82, 0.47])
+	pose_left_fingers(0.0)
+	update_arms()
 	add_fill(Vector3(-0.32, 0.05, -0.71), Color("#b0c9df"), 0.72)
 	add_fill(Vector3(0.43, -0.01, -0.32), Color("#e3ccd1"), 0.43)
 	add_fill(Vector3(0.05, -0.33, -0.25), Color("#d3d0c8"), 0.28)
@@ -123,11 +128,10 @@ func marker(pos: Vector3) -> Marker3D:
 	return point
 
 
-func build_hand(mirrored: bool) -> Node3D:
-	var hand := HAND_MODEL.instantiate() as Node3D
+func build_hand(left: bool) -> Node3D:
+	var model := LEFT_HAND_MODEL if left else RIGHT_HAND_MODEL
+	var hand := model.instantiate() as Node3D
 	frame.add_child(hand)
-	if mirrored:
-		hand.scale.x = -1.0
 	set_view_layers(hand)
 	var skeleton := hand.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 	var rest := {}
@@ -171,7 +175,6 @@ func build_camera_display() -> void:
 	lcd_warning.hide()
 	lcd_hint = text_stamp(frame, "REPLACE CARD", Vector3(-0.036, -0.027, 0.1097), 38, 0.00046, Color("#dcc9a3"))
 	lcd_hint.hide()
-	text_stamp(frame, "RELAY OPTICS", Vector3(-0.044, 0.080, 0.107), 57, 0.00048, Color("#a7b1ac"))
 	text_stamp(frame, "A-30  FIELD CAMERA", Vector3(-0.042, -0.087, 0.089), 48, 0.00031, Color("#9baba9"))
 	text_stamp(frame, "AF / C", Vector3(0.099, 0.079, 0.090), 38, 0.00023, Color("#a5b4b1"))
 	text_stamp(frame, "LV", Vector3(0.110, -0.074, 0.090), 42, 0.00025, Color("#adbfb8"))
@@ -307,9 +310,7 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 
 func update_reload(t: float) -> void:
 	var support := sample_pose(SUPPORT_KEYS, t)
-	left_hand.position = support[0]
-	left_hand.rotation = support[1]
-	right_hand.rotation = Vector3(0.31 - shutter_press * 0.062, 0.62, -0.84)
+	left_hand.transform = Transform3D(Basis.from_euler(support[1]), support[0])
 	var door_open := smoothstep(0.139, 0.185, t) * (1.0 - smoothstep(0.821, 0.865, t))
 	var latch_bounce := sin(smoothstep(0.181, 0.234, t) * TAU) * 0.09 * (1.0 - smoothstep(0.215, 0.24, t))
 	card_door.rotation.y = door_open * 1.94 + latch_bounce
@@ -357,24 +358,15 @@ func fingertip(digit: String, end_length: float) -> Vector3:
 
 
 func move_left_wrist(correction: Vector3, weight: float) -> void:
-	left_hand.global_position += correction.limit_length(0.135) * weight
+	left_hand.position += frame.global_basis.inverse() * correction.limit_length(0.135) * weight
 
 
 func update_arms() -> void:
-	var right_attachment := Vector3(0.59, -0.59, -0.02).lerp(Vector3(0.34, -0.56, -0.05), aim_blend)
-	var left_attachment := Vector3(-0.25, -0.57, -0.05).lerp(Vector3(-0.29, -0.53, -0.04), aim_blend)
-	pose_sleeve(right_sleeve, right_hand, right_attachment)
-	pose_sleeve(left_sleeve, left_hand, left_attachment)
-
-
-func pose_sleeve(sleeve: Node3D, hand: Node3D, forearm: Vector3) -> void:
-	sleeve.global_position = hand.to_global(Vector3(0, 0, 0.028))
-	var elbow := to_global(forearm)
-	var axis := (elbow - sleeve.global_position).normalized()
-	var wrist_up := hand.global_basis.y.normalized()
-	wrist_up = wrist_up.lerp(global_basis.y, 0.34).normalized()
-	sleeve.look_at(elbow, global_basis.y if absf(axis.dot(wrist_up)) > 0.94 else wrist_up)
-	sleeve.scale.z = maxf(0.55, sleeve.position.distance_to(forearm) / 0.35)
+	var right_shoulder := Vector3(0.35, -0.40, -0.23).lerp(Vector3(0.28, -0.39, -0.24), aim_blend)
+	var left_shoulder := Vector3(-0.29, -0.39, -0.22).lerp(Vector3(-0.25, -0.39, -0.23), aim_blend)
+	var cuff := Vector3(0.0, 0.0, 0.019)
+	right_arm.pose(frame.transform * right_hand.transform * cuff, right_shoulder, Vector3(0.48, -1.0, 0.0))
+	left_arm.pose(frame.transform * left_hand.transform * cuff, left_shoulder, Vector3(-0.58, -1.0, 0.0))
 
 
 func curl_hand(slot: int, curls: Array) -> void:
@@ -383,13 +375,14 @@ func curl_hand(slot: int, curls: Array) -> void:
 		var amount: float = curls[digit_index]
 		var bend := [0.73, 1.19, 0.72] if name != "thumb" else [0.39, 0.51, 0.36]
 		var splay: float = [-0.085, -0.028, 0.041, 0.096, -0.11][digit_index]
+		var side := 1.0 if slot == 0 else -1.0
 		var digit: Array = bones[slot][name]
 		for i in range(3):
 			var bone: int = digit[i]
 			var rest: Quaternion = rests[slot][bone]
 			var flex := Quaternion(Vector3.RIGHT, -amount * bend[i])
 			if i == 0:
-				flex = Quaternion(Vector3.BACK, splay * (1.03 - amount)) * flex
+				flex = Quaternion(Vector3.BACK, side * splay * (1.03 - amount)) * flex
 			skeletons[slot].set_bone_pose_rotation(bone, rest * flex)
 
 

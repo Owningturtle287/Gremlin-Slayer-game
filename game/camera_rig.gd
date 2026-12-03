@@ -9,6 +9,8 @@ const SEMI_RECYCLE := 0.19
 const AUTO_RECYCLE := 0.1
 const RELOAD_LENGTH := 2.75
 const FLASH_LENGTH := 0.071
+const SCENE_FLASH_LENGTH := 0.142
+const SCENE_FLASH_INTERVAL := 0.359
 const TARGET_GROUP := "photo_focus_targets"
 const RELOAD_CUES := [[0.154, "latch"], [0.235, "eject"], [0.769, "insert"], [0.856, "close"]]
 
@@ -36,8 +38,8 @@ var reload_phase := 0.0
 var next_cue := 0
 var recovery := 0.0
 var flash_time := 0.0
-var burst_light := 0.0
-var burst_hold := 0.0
+var scene_flash_time := 0.0
+var scene_flash_cooldown := 0.0
 var exposure_age := 1.0
 var write_hold := 0.0
 var exposures_taken := 0
@@ -118,8 +120,8 @@ func set_live(enabled: bool) -> void:
 	if not enabled:
 		photo_flash.hide()
 		flash_spill.hide()
-		burst_light = 0.0
-		burst_hold = 0.0
+		scene_flash_time = 0.0
+		flash_time = 0.0
 		assist.hide()
 		if not photo_pending:
 			sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -159,7 +161,8 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	aiming = aim_requested and not reloading
 	recovery = maxf(-AUTO_RECYCLE, recovery - delta)
 	flash_time = maxf(0.0, flash_time - delta)
-	burst_hold = maxf(0.0, burst_hold - delta)
+	scene_flash_time = maxf(0.0, scene_flash_time - delta)
+	scene_flash_cooldown = maxf(0.0, scene_flash_cooldown - delta)
 	exposure_age += delta
 	write_hold = maxf(0.0, write_hold - delta)
 	notice_time = maxf(0.0, notice_time - delta)
@@ -169,7 +172,7 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	if not reloading and (shutter_queued or (automatic and shutter_held and remaining > 0)):
 		try_capture()
 	var pulse := clampf(flash_time / FLASH_LENGTH, 0.0, 1.0)
-	update_flash(delta, pulse)
+	update_flash()
 	assist.light_energy = 0.42 if aiming else 0.20
 	assist.visible = not reloading
 	prop.update_pose(delta, pace, look, aiming, reload_phase, automatic, remaining, pulse)
@@ -188,21 +191,12 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	update_sensor()
 
 
-func update_flash(delta: float, pulse: float) -> void:
-	# The burst fill is an exposure envelope. It stays up through each
-	# mechanical shutter pulse and carries over short frame-time gaps.
-	var sustained := burst_hold > 0.0
-	var rate := 44.0 if sustained else 12.0
-	burst_light = lerpf(burst_light, float(sustained), 1.0 - exp(-rate * delta))
-	var burst_core := (5.6 if reduced_flash else 27.5) * burst_light
-	var burst_spill := (1.4 if reduced_flash else 5.9) * burst_light
-	var single_core := (4.7 if reduced_flash else 28.0) * pulse * pulse
-	var single_spill := (1.6 if reduced_flash else 6.9) * pow(pulse, 0.65)
-	if automatic:
-		single_core = pulse * (0.26 if reduced_flash else 0.78)
-		single_spill = pulse * (0.08 if reduced_flash else 0.21)
-	photo_flash.light_energy = burst_core + single_core
-	flash_spill.light_energy = burst_spill + single_spill
+func update_flash() -> void:
+	var age := SCENE_FLASH_LENGTH - scene_flash_time
+	var core := 1.0 - smoothstep(0.016, 0.079, age)
+	var spill := 1.0 - smoothstep(0.012, SCENE_FLASH_LENGTH, age)
+	photo_flash.light_energy = (4.7 if reduced_flash else 28.0) * core
+	flash_spill.light_energy = (1.6 if reduced_flash else 6.9) * spill
 	photo_flash.visible = photo_flash.light_energy > 0.035
 	flash_spill.visible = flash_spill.light_energy > 0.035
 	photo_flash.shadow_enabled = dynamic_shadows and not automatic
@@ -277,8 +271,11 @@ func try_capture() -> void:
 	exposure_age = 0.0
 	write_hold = 0.28 if automatic else 0.39
 	exposures_taken += 1
-	if automatic:
-		burst_hold = 0.175
+	# Every exposure drives the shutter and flash head. The scene lights leave
+	# a dark interval between bright pulses even as more photos are captured.
+	if not automatic or scene_flash_cooldown <= 0.0:
+		scene_flash_time = SCENE_FLASH_LENGTH
+		scene_flash_cooldown = SCENE_FLASH_INTERVAL
 	photo_pending = render_preview
 	prop.on_capture()
 	sound.emit("shutter_burst" if automatic else "shutter")

@@ -94,12 +94,20 @@ func run() -> void:
 	equipment.update_pose(0.20, 0, Vector2.ZERO, player.camera)
 	equipment.toggle_drive()
 	equipment.set_shutter(true)
-	for index in range(30):
+	var peaks := 0
+	var dark_frames := 0
+	var rising_edge := true
+	for index in range(60):
 		equipment.update_pose(1.0 / 60.0, 0, Vector2.ZERO, player.camera)
-	expect(28 - equipment.remaining in [5, 6], "automatic capture targets ten exposures per second")
-	expect(absf(equipment.photo_flash.light_energy - full_output) < 3.0, "the automatic light approaches the semi-auto flash output")
-	equipment.update_pose(0.05, 0, Vector2.ZERO, player.camera)
-	expect(equipment.photo_flash.light_energy > 23.0, "the automatic light stays bright between shutter pulses")
+		if equipment.photo_flash.light_energy >= full_output - 1.0 and rising_edge:
+			peaks += 1
+			rising_edge = false
+		if not equipment.photo_flash.visible and not equipment.flash_spill.visible:
+			dark_frames += 1
+			rising_edge = true
+	expect(28 - equipment.remaining in [10, 11], "automatic capture targets ten exposures per second")
+	expect(peaks in [2, 3], "automatic capture has repeated flashes close to semi-auto peak output")
+	expect(dark_frames >= 27, "automatic flash lights turn off between bright pulses")
 	expect(equipment.prop.recoil > 0.0, "the burst moves the camera on its recoil spring")
 	for index in range(184):
 		equipment.update_pose(1.0 / 60.0, 0, Vector2.ZERO, player.camera)
@@ -107,6 +115,10 @@ func run() -> void:
 	expect(equipment.prop.lcd_capacity.text == "SD 00/30", "the rear LCD shows an empty card")
 	expect(equipment.prop.lcd_warning.visible and equipment.prop.lcd_warning.text == "SD CARD FULL", "the rear LCD shows the full-card dialog")
 	equipment.set_shutter(false)
+	var left_grip: Transform3D = equipment.prop.left_hand.transform
+	var right_grip: Transform3D = equipment.prop.right_hand.transform
+	var resting_tip: Vector3 = equipment.prop.left_hand.to_local(equipment.prop.fingertip("index", 0.024))
+	expect(left_grip.basis.determinant() > 0.99, "the left hand starts with a proper rotation and positive scale")
 	equipment.start_reload()
 	equipment.update_pose(0.81, 0, Vector2.ZERO, player.camera)
 	expect(equipment.remaining == 0 and equipment.prop.card.visible, "reload shows the ejected blue card before refilling")
@@ -123,6 +135,22 @@ func run() -> void:
 	expect(not equipment.reloading and equipment.remaining == 30, "the completed swap refills the card")
 	expect(equipment.prop.lcd_capacity.text == "SD 30/30", "the LCD updates after the swap")
 	expect(not equipment.prop.lcd_warning.visible, "the full-card message clears after the swap")
+	expect(equipment.prop.left_hand.transform.is_equal_approx(left_grip), "the first reload restores the left grip")
+	expect(equipment.prop.right_hand.transform.is_equal_approx(right_grip), "the right wrist holds the camera through the swap")
+	for attempt in range(2):
+		equipment.set_shutter(true)
+		equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)
+		equipment.set_shutter(false)
+		equipment.start_reload()
+		for frame_index in range(170):
+			equipment.update_pose(1.0 / 60.0, 0, Vector2.ZERO, player.camera)
+			if equipment.prop.left_hand.basis.determinant() < 0.99 or not equipment.prop.left_arm.elbow.is_finite():
+				expect(false, "the left wrist and elbow stay stable throughout a subsequent reload")
+				break
+		expect(not equipment.reloading and equipment.remaining == 30, "a subsequent reload refills the card")
+		expect(equipment.prop.left_hand.transform.is_equal_approx(left_grip), "subsequent reloads restore the same left grip")
+		var tip: Vector3 = equipment.prop.left_hand.to_local(equipment.prop.fingertip("index", 0.024))
+		expect(tip.distance_to(resting_tip) < 0.0001, "finger articulation returns to the same support grip")
 	game.handle_command("pause")
 	expect(game.screen == "pause" and not player.controls_active, "pause releases gameplay input")
 	press("RESUME")

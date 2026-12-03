@@ -1,4 +1,4 @@
-"""Author the original Relay Optics camera model.
+"""Author the original A-30 field camera model.
 
 Run with Blender 4.3+:
 blender --background --factory-startup --python tools/make_camera_model.py

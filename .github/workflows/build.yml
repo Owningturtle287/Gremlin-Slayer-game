@@ -1,0 +1,145 @@
+name: Gremlin Slayer Builds
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.6.3
+
+jobs:
+  game:
+    name: Desktop, browser and iOS project
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and export templates
+        run: tools/get_godot.sh linux_release.x86_64 windows_release_x86_64.exe macos.zip web_nothreads_release.zip ios.zip
+      - name: Import and test both input modes
+        run: |
+          godot --headless --editor --import --quit
+          godot --headless --script res://tests/smoke.gd
+      - name: Export desktop and browser builds
+        run: |
+          mkdir -p dist/{windows,linux,macos,web,ios}
+          godot --headless --export-release Windows dist/windows/GremlinSlayer.exe
+          godot --headless --export-release Linux dist/linux/GremlinSlayer.x86_64
+          godot --headless --export-release macOS dist/macos/GremlinSlayer.zip
+          godot --headless --export-release Web dist/web/index.html
+          test -s dist/windows/GremlinSlayer.exe
+          test -x dist/linux/GremlinSlayer.x86_64
+          test -s dist/macos/GremlinSlayer.zip
+          test -s dist/web/index.wasm
+          for os in windows linux macos web; do
+            cp licenses/Godot-LICENSE.txt art/fonts/OFL.txt "dist/$os/"
+          done
+          # Preserve the Linux executable flag inside the artifact.
+          (cd dist/linux && tar -czf ../GremlinSlayer-Linux.tar.gz GremlinSlayer.x86_64 Godot-LICENSE.txt OFL.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GremlinSlayer-Windows
+          path: dist/windows/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GremlinSlayer-Linux
+          path: dist/GremlinSlayer-Linux.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GremlinSlayer-macOS
+          path: dist/macos/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GremlinSlayer-Web
+          path: dist/web/
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+      - name: Export the iPhone Xcode project
+        run: |
+          godot --headless --export-release 'iOS Xcode Project' dist/ios/GremlinSlayer.ipa
+          test -s dist/ios/GremlinSlayer.xcodeproj/project.pbxproj
+          cp licenses/Godot-LICENSE.txt art/fonts/OFL.txt dist/ios/
+          (cd dist/ios && zip -qry ../GremlinSlayer-iOS-Xcode.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GremlinSlayer-iOS-Xcode
+          path: dist/GremlinSlayer-iOS-Xcode.zip
+          if-no-files-found: error
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Godot and the Android Gradle template
+        run: tools/get_godot.sh android_source.zip
+      - name: Set up the Android SDK
+        run: |
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.1.0" "ndk;29.0.14206865"
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.6.tres" <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          SETTINGS
+          python3 tools/install_android_template.py "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip"
+      - name: Build and verify the Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p dist/android
+          godot --headless --editor --import --quit
+          export_option=--export-debug
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/gremlin-release.keystore"
+            umask 077
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"
+            export_option=--export-release
+          fi
+          godot --headless "$export_option" Android dist/android/GremlinSlayer.apk
+          test -s dist/android/GremlinSlayer.apk
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify dist/android/GremlinSlayer.apk
+          cp licenses/Godot-LICENSE.txt art/fonts/OFL.txt dist/android/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GremlinSlayer-Android
+          path: dist/android/
+          if-no-files-found: error
+
+  pages:
+    name: Publish the browser build
+    if: github.ref == 'refs/heads/main'
+    needs: game
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: gremlin-slayer-pages
+      cancel-in-progress: true
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

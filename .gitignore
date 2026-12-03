@@ -1,0 +1,5 @@
+.godot/
+android/build/
+android/.build_version
+dist/
+*.keystore

@@ -59,10 +59,10 @@ func _input(event: InputEvent) -> void:
 
 func check_tap(event: InputEventScreenTouch) -> void:
 	var now := Time.get_ticks_msec()
-	if event.canceled or dragged or not get_global_rect().has_point(event.position) or now - touch_time > 225:
+	if event.canceled or dragged or not get_global_rect().has_point(event.position) or now - touch_time > 290:
 		last_tap = -1000
 		return
-	if now - last_tap <= 315:
+	if now - last_tap <= 390:
 		last_tap = -1000
 		double_tapped.emit()
 	else:

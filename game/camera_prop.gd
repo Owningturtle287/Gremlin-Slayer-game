@@ -7,26 +7,26 @@ const LCD = preload("res://game/lcd.gdshader")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const HIP := Vector3(0.35, -0.218, -0.994)
 const AIM := Vector3(0.046, -0.052, -0.710)
-const RIGHT_GRIP := Vector3(0.137, -0.216, 0.120)
-const SUPPORT := Vector3(-0.112, -0.205, 0.030)
+const RIGHT_GRIP := Vector3(0.189, -0.200, 0.158)
+const SUPPORT := Vector3(-0.158, -0.190, 0.076)
 const CARD_SLOT := Vector3(0.164, -0.036, 0.039)
 const EMPTY_PINCH := [0.07, 0.78, 0.86, 0.94, 0.73]
 
 # The left hand leaves its support grip, carries the first card below frame, and
 # returns with a fresh card. Each ease begins at an authored contact pose.
 const SUPPORT_KEYS := [
-	[0.00, SUPPORT, Vector3(-0.36, -0.05, 2.22)],
-	[0.12, Vector3(-0.106, -0.245, 0.141), Vector3(-0.42, -0.55, 1.92)],
-	[0.26, Vector3(0.106, -0.116, 0.112), Vector3(-0.14, -1.15, 1.32)],
-	[0.35, Vector3(0.218, -0.092, 0.093), Vector3(-0.04, -1.41, 1.12)],
-	[0.44, Vector3(0.281, -0.101, 0.111), Vector3(0.19, -1.64, 0.91)],
-	[0.56, Vector3(0.205, -0.372, 0.281), Vector3(0.41, -1.85, 0.77)],
-	[0.66, Vector3(0.263, -0.203, 0.127), Vector3(0.15, -1.54, 1.02)],
-	[0.74, Vector3(0.247, -0.100, 0.093), Vector3(-0.02, -1.45, 1.14)],
-	[0.81, Vector3(0.185, -0.092, 0.093), Vector3(-0.09, -1.40, 1.19)],
-	[0.88, Vector3(0.139, -0.119, 0.133), Vector3(-0.29, -0.99, 1.46)],
-	[0.95, Vector3(-0.076, -0.262, 0.136), Vector3(-0.39, -0.16, 1.97)],
-	[1.00, SUPPORT, Vector3(-0.36, -0.05, 2.22)]
+	[0.00, SUPPORT, Vector3(-0.56, -0.28, 2.18)],
+	[0.12, Vector3(-0.101, -0.248, 0.172), Vector3(-0.42, 0.05, 1.92)],
+	[0.26, Vector3(0.290, -0.115, 0.155), Vector3(-0.12, 0.95, 1.48)],
+	[0.35, Vector3(0.355, -0.079, 0.133), Vector3(-0.04, 1.22, 1.27)],
+	[0.44, Vector3(0.426, -0.072, 0.124), Vector3(0.12, 1.44, 1.07)],
+	[0.56, Vector3(0.309, -0.347, 0.270), Vector3(0.37, 1.59, 0.74)],
+	[0.66, Vector3(0.422, -0.188, 0.140), Vector3(0.17, 1.36, 1.02)],
+	[0.74, Vector3(0.421, -0.080, 0.126), Vector3(-0.015, 1.32, 1.16)],
+	[0.81, Vector3(0.316, -0.081, 0.125), Vector3(-0.08, 1.23, 1.22)],
+	[0.88, Vector3(0.210, -0.135, 0.165), Vector3(-0.24, 0.79, 1.52)],
+	[0.95, Vector3(-0.080, -0.259, 0.145), Vector3(-0.45, 0.04, 1.91)],
+	[1.00, SUPPORT, Vector3(-0.56, -0.28, 2.18)]
 ]
 const CAMERA_KEYS := [
 	[0.00, Vector3.ZERO, Vector3.ZERO],
@@ -92,6 +92,7 @@ func _ready() -> void:
 	left_hand.position = SUPPORT
 	add_fill(Vector3(-0.32, 0.05, -0.71), Color("#b0c9df"), 0.72)
 	add_fill(Vector3(0.43, -0.01, -0.32), Color("#e3ccd1"), 0.43)
+	add_fill(Vector3(0.05, -0.33, -0.25), Color("#dfc4b6"), 0.36)
 
 
 func marker(pos: Vector3) -> Marker3D:
@@ -251,7 +252,7 @@ func update_reload(t: float) -> void:
 	var support := sample_pose(SUPPORT_KEYS, t)
 	left_hand.position = support[0]
 	left_hand.rotation = support[1]
-	right_hand.rotation = Vector3(-0.20 - shutter_press * 0.06, 0.29, -0.82)
+	right_hand.rotation = Vector3(0.35 - shutter_press * 0.08, 0.53, -1.01)
 	var door_open := smoothstep(0.18, 0.32, t) * (1.0 - smoothstep(0.82, 0.88, t))
 	card_door.rotation.y = -door_open * 1.86
 	card.visible = t >= 0.29 and t < 0.81
@@ -269,8 +270,8 @@ func update_reload(t: float) -> void:
 
 
 func update_arms() -> void:
-	var right_attachment := Vector3(0.56, -0.65, -0.02).lerp(Vector3(0.32, -0.57, -0.05), aim_blend)
-	var left_attachment := Vector3(-0.24, -0.63, -0.05).lerp(Vector3(-0.29, -0.55, -0.04), aim_blend)
+	var right_attachment := Vector3(0.59, -0.59, -0.02).lerp(Vector3(0.34, -0.56, -0.05), aim_blend)
+	var left_attachment := Vector3(-0.25, -0.57, -0.05).lerp(Vector3(-0.29, -0.53, -0.04), aim_blend)
 	pose_sleeve(right_sleeve, right_hand, right_attachment)
 	pose_sleeve(left_sleeve, left_hand, left_attachment)
 

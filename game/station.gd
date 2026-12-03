@@ -55,7 +55,7 @@ func make_environment() -> void:
 	environment.background_color = Color("#0b1217")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#9ab7c2")
-	environment.ambient_light_energy = 0.32
+	environment.ambient_light_energy = 0.25
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.fog_enabled = true
 	environment.fog_light_color = Color("#152327")
@@ -86,6 +86,7 @@ func build_corridor() -> void:
 	for z in [-0.2, -6.9]:
 		fixture(Vector3(-0.15, 3.49, z), false)
 	fixture(Vector3(2.7, 2.95, -10.68), true)
+	checkpoint()
 	grate(-3.1, -3.9, 2.8)
 	grate(3.05, 0.6, 3.05)
 	crate(Vector3(2.67, 0.0, -3.3), Vector3(0.98, 0.78, 1.12), 0.08)
@@ -93,6 +94,22 @@ func build_corridor() -> void:
 	crate(Vector3(-2.72, 0.0, -7.75), Vector3(1.05, 0.84, 1.15), -0.08)
 	panel(Vector3(3.5, 0.8, -6.1), PI / 2, "POWER")
 	panel(Vector3(-3.5, 0.8, -2.7), -PI / 2, "COMMS")
+
+
+func checkpoint() -> void:
+	const GATE_Z := -5.76
+	for side in [-1.0, 1.0]:
+		var x: float = side * 2.68
+		box(Vector3(x, 1.68, GATE_Z), Vector3(0.26, 3.38, 0.31), black, true)
+		box(Vector3(x, 0.21, GATE_Z), Vector3(0.41, 0.42, 0.45), steel)
+		box(Vector3(x, 1.15, GATE_Z + 0.18), Vector3(0.16, 0.38, 0.04), steel)
+		box(Vector3(x, 1.22, GATE_Z + 0.208), Vector3(0.052, 0.065, 0.02), amber)
+		for index in range(4):
+			box(Vector3(x, 0.41 + index * 0.12, GATE_Z + 0.169), Vector3(0.20, 0.037, 0.016), ochre)
+	box(Vector3(0.0, 3.3, GATE_Z), Vector3(5.61, 0.35, 0.36), black)
+	box(Vector3(0.0, 3.05, GATE_Z + 0.18), Vector3(2.21, 0.33, 0.12), black)
+	box(Vector3(0.0, 2.89, GATE_Z + 0.25), Vector3(2.17, 0.022, 0.023), amber)
+	world_sign(Vector3(0.0, 3.055, GATE_Z + 0.248), 0.0, "RELAY ACCESS", 63)
 
 
 func build_crossroads() -> void:
@@ -278,7 +295,7 @@ func surface(tint: Color, roughness: float, metal: float, texture: Texture2D = n
 	material.uv1_scale = Vector3.ONE * 0.78
 	material.normal_enabled = normal != null
 	material.normal_texture = normal
-	material.normal_scale = 0.44
+	material.normal_scale = 0.32
 	return material
 
 

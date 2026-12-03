@@ -13,9 +13,9 @@ build = PROJECT / "android" / "build"
 build.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(args.template) as archive:
     archive.extractall(build)
-for tool in ("gradlew",):
-    path = build / tool
-    path.chmod(path.stat().st_mode | 0o111)
+wrapper = build / "gradlew"
+wrapper.chmod(wrapper.stat().st_mode | 0o111)
+(build.parent / ".gdignore").touch()
 
 with zipfile.ZipFile(args.template) as archive:
     version = archive.read(".build_version").decode().strip() if ".build_version" in archive.namelist() else "4.6.3.stable"

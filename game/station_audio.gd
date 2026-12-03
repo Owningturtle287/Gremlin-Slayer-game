@@ -20,7 +20,13 @@ func _ready() -> void:
 	for index in range(5):
 		steps.append(make_sound("step", 0.18, 99 + index))
 	set_level(loudness)
-	loop.play()
+	if DisplayServer.get_name() != "headless":
+		loop.play()
+
+
+func _exit_tree() -> void:
+	loop.stop()
+	effects.stop()
 
 
 func set_level(level: float) -> void:
@@ -30,13 +36,15 @@ func set_level(level: float) -> void:
 
 
 func click() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	effects.stream = clicks
 	effects.pitch_scale = 1.0
 	effects.play()
 
 
 func footstep(sprinting: bool) -> void:
-	if loudness <= 0.001:
+	if loudness <= 0.001 or DisplayServer.get_name() == "headless":
 		return
 	effects.stream = steps[step_index]
 	effects.pitch_scale = (1.12 if sprinting else 1.0) + (step_index % 3 - 1) * 0.045

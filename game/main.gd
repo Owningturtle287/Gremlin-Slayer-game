@@ -184,6 +184,13 @@ func resume() -> void:
 
 func check_orientation() -> void:
 	var dimensions := get_window().size
+	if native_mobile and not is_web and dimensions.x > 0 and dimensions.y > 0:
+		var safe := DisplayServer.get_display_safe_area()
+		if safe.has_area():
+			var pixels_to_ui := get_viewport().get_visible_rect().size / Vector2(dimensions)
+			var start := Vector2(safe.position.max(Vector2i.ZERO)) * pixels_to_ui
+			var end := Vector2((dimensions - safe.end).max(Vector2i.ZERO)) * pixels_to_ui
+			interface.set_safe_area(start, end)
 	rotated = native_mobile and dimensions.y > dimensions.x
 	if rotated and screen == "game":
 		change_screen("pause")

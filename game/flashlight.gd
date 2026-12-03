@@ -29,10 +29,10 @@ func _ready() -> void:
 	beam.position = Vector3(0.048, -0.08, -0.16)
 	beam.rotation_degrees.x = -0.3
 	beam.light_color = Color("#e6f4ff")
-	beam.light_energy = 4.2
-	beam.spot_range = 22.0
+	beam.light_energy = 6.2
+	beam.spot_range = 26.0
 	beam.spot_attenuation = 1.08
-	beam.spot_angle = 28.0
+	beam.spot_angle = 23.0
 	beam.spot_angle_attenuation = 1.7
 	beam.shadow_enabled = true
 	beam.shadow_bias = 0.048
@@ -62,8 +62,8 @@ func update_pose(delta: float, speed: float, look: Vector2, crouched: bool) -> v
 	pose.z += look_sway.x * 0.6 * motion
 	rig.rotation = rig.rotation.lerp(pose, 1.0 - exp(-15.0 * delta))
 	level = lerpf(level, 1.0 if enabled else 0.0, 1.0 - exp(-28.0 * delta))
-	beam.spot_angle = lerpf(beam.spot_angle, 18.0 if focus else 28.0, 1.0 - exp(-9.0 * delta))
-	beam.light_energy = level * (5.7 if focus else 4.2) * (1.0 - 0.62 * check)
+	beam.spot_angle = lerpf(beam.spot_angle, 15.0 if focus else 23.0, 1.0 - exp(-9.0 * delta))
+	beam.light_energy = level * (8.2 if focus else 6.2) * (1.0 - 0.62 * check)
 	beam.rotation.x = -0.008 - check * 0.16 + walk.y * motion * 0.37
 	beam.rotation.y = walk.x * motion * 0.37 + (0.01 if crouched else 0.0)
 	beam.visible = level > 0.012

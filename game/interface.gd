@@ -15,6 +15,9 @@ const RESOLUTIONS := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1600, 90
 
 var root: Control
 var menu: Control
+var menu_content: Control
+var safe_start := Vector2.ZERO
+var safe_end := Vector2.ZERO
 var column: VBoxContainer
 var hud: Control
 var portrait: ColorRect
@@ -61,22 +64,27 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 	effect.shader = MENU_SHADER
 	grade.material = effect
 	menu.add_child(grade)
+	menu_content = Control.new()
+	menu_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu.add_child(menu_content)
+	menu_content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	apply_insets(menu_content)
 	var header := label("GREMLIN SLAYER", 19, INK, BOLD)
-	place(menu, header, Vector2(0, 0), Vector2(58, 25), Vector2(200, 26))
+	place(menu_content, header, Vector2(0, 0), Vector2(58, 25), Vector2(200, 26))
 	header.visible = screen != "main"
 	var version := str(ProjectSettings.get_setting("application/config/version"))
-	place(menu, label("V" + version, 19, MUTED), Vector2(1, 0), Vector2(-110, 25), Vector2(72, 28))
+	place(menu_content, label("V" + version, 19, MUTED), Vector2(1, 0), Vector2(-110, 25), Vector2(72, 28))
 	var address := label("RELAY STATION 07", 23, INK, BOLD)
 	address.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	place(menu, address, Vector2(1, 1), Vector2(-330, -65), Vector2(272, 25))
+	place(menu_content, address, Vector2(1, 1), Vector2(-330, -65), Vector2(272, 25))
 	var line := label("UNDERGROUND SIGNAL FACILITY", 15, MUTED)
 	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	place(menu, line, Vector2(1, 1), Vector2(-330, -42), Vector2(272, 24))
+	place(menu_content, line, Vector2(1, 1), Vector2(-330, -42), Vector2(272, 24))
 	column = VBoxContainer.new()
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_theme_constant_override("separation", 10)
 	var anchor := Vector2(0, 0.5)
-	place(menu, column, anchor, Vector2(60, -226), Vector2(435, 0))
+	place(menu_content, column, anchor, Vector2(60, -226), Vector2(435, 0))
 	focused = null
 	match screen:
 		"main":
@@ -194,8 +202,8 @@ func build_hud() -> void:
 	place(mobile, move_label, Vector2(0, 1), Vector2(34, -33), Vector2(158, 23))
 	place(mobile, look_label, Vector2(1, 1), Vector2(-192, -33), Vector2(158, 23))
 	place(mobile, make_button("PAUSE", "pause"), Vector2(1, 0), Vector2(-164, 25), Vector2(127, 46))
-	place(mobile, make_button("LIGHT", "light"), Vector2(1, 1), Vector2(-338, -153), Vector2(133, 50))
-	place(mobile, make_button("CHECK", "inspect"), Vector2(1, 1), Vector2(-338, -91), Vector2(133, 50))
+	place(mobile, make_button("LIGHT", "light"), Vector2(1, 1), Vector2(-338, -185), Vector2(133, 68))
+	place(mobile, make_button("CHECK", "inspect"), Vector2(1, 1), Vector2(-338, -106), Vector2(133, 68))
 	set_sticks(false)
 	hud.hide()
 
@@ -230,6 +238,21 @@ func set_sticks(active: bool) -> void:
 	hud.get_node("MobileControls").visible = active
 	move_stick.set_enabled(active)
 	look_stick.set_enabled(active)
+
+
+func set_safe_area(start: Vector2, end: Vector2) -> void:
+	safe_start = start
+	safe_end = end
+	apply_insets(hud)
+	if is_instance_valid(menu_content):
+		apply_insets(menu_content)
+
+
+func apply_insets(control: Control) -> void:
+	control.offset_left = safe_start.x
+	control.offset_top = safe_start.y
+	control.offset_right = -safe_end.x
+	control.offset_bottom = -safe_end.y
 
 
 func set_portrait(active: bool) -> void:

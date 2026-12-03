@@ -31,6 +31,9 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	expect(game.screen == "game" and game.player.mobile_mode, "mobile loads the shared first-person scene")
+	expect(game.gremlins.size() == 2, "two gremlins spawn in mobile mode")
+	var first_gremlin: Node3D = game.gremlins[0]
+	expect(first_gremlin.observer == game.player and first_gremlin.legs.size() == 2, "the deployed gremlin uses the articulated model and watches the player")
 	var player: Node = game.player
 	var spawn: Vector3 = player.global_position
 	var movement: Control = game.interface.move_stick
@@ -63,7 +66,9 @@ func run() -> void:
 	await process_frame
 	expect(player.equipment.reloading, "the touch reload button starts a card swap")
 	game.handle_command("pause")
+	expect(not first_gremlin.is_processing(), "pause freezes the gremlin patrol")
 	press("MAIN MENU")
+	expect(game.gremlins.is_empty(), "leaving a session removes its gremlins")
 	press("PLAY")
 	press("DESKTOP MODE")
 	press("BASIC SURVIVAL 100")
@@ -72,6 +77,7 @@ func run() -> void:
 	await process_frame
 	player = game.player
 	expect(game.screen == "game" and not player.mobile_mode, "desktop loads the shared first-person scene")
+	expect(game.gremlins.size() == 2, "the gremlins also spawn on desktop")
 	var before: Vector3 = player.global_position
 	Input.action_press("move_forward")
 	await create_timer(0.6).timeout
@@ -81,6 +87,21 @@ func run() -> void:
 	equipment.set_aim(true)
 	await create_timer(0.56).timeout
 	expect(equipment.aiming and is_instance_valid(equipment.focus_target), "aim tracks the moving calibration carriage")
+	var gremlin: Node3D = game.gremlins[0]
+	var gremlin_spawn: Vector3 = gremlin.global_position
+	gremlin.hold = 0.0
+	gremlin.call_delay = 0.0
+	var plant_start: Vector3 = gremlin.legs[0].plant
+	var planted_frames := 0
+	for index in range(43):
+		gremlin._process(1.0 / 60.0)
+		if gremlin.legs[0].plant.is_equal_approx(plant_start):
+			planted_frames += 1
+	expect(gremlin.global_position.distance_to(gremlin_spawn) > 0.30, "a gremlin follows its corridor patrol")
+	expect(planted_frames > 4 and planted_frames < 43, "the gremlin plants a foot before swinging it to the next step")
+	expect(is_instance_valid(gremlin.voice.stream), "a nearby gremlin schedules a creature vocalization")
+	expect(gremlin.head.get_child_count() > 0 and get_nodes_in_group("photo_focus_targets").size() == 3,
+		"gremlins are autofocus subjects")
 	equipment.set_shutter(true)
 	equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)
 	equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)

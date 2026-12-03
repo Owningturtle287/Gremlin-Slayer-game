@@ -2,6 +2,7 @@ extends Node
 
 const STATION = preload("res://game/station.gd")
 const PLAYER = preload("res://game/player.gd")
+const GREMLIN = preload("res://game/gremlin.gd")
 const INTERFACE = preload("res://game/interface.gd")
 const STATION_AUDIO = preload("res://game/station_audio.gd")
 const DEPLOY_SECONDS := 10.0
@@ -10,6 +11,7 @@ const PREFERENCES := "user://gremlin-slayer.cfg"
 
 var station: Node3D
 var player: CharacterBody3D
+var gremlins: Array[GREMLIN] = []
 var preview: Camera3D
 var interface: CanvasLayer
 var audio: Node
@@ -155,12 +157,19 @@ func handle_command(action: String) -> void:
 
 func change_screen(next: String) -> void:
 	screen = next
+	for gremlin in gremlins:
+		gremlin.set_active(false)
 	if is_instance_valid(player):
 		player.set_active(false)
 		if screen == "main":
 			remove_child(player)
 			player.queue_free()
 			player = null
+	if screen == "main":
+		for gremlin in gremlins:
+			remove_child(gremlin)
+			gremlin.queue_free()
+		gremlins.clear()
 	Input.emulate_mouse_from_touch = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not is_instance_valid(player):
@@ -179,6 +188,15 @@ func deploy() -> void:
 	player.equipment.mobile = player.mobile_mode or native_mobile
 	player.equipment.sound.connect(audio.play_cue)
 	player.equipment.photograph.connect(save_photo, CONNECT_DEFERRED)
+	spawn_gremlin("CorridorGremlin", PackedVector3Array([
+		Vector3(-0.94, 0, -0.70), Vector3(-1.69, 0, -1.27), Vector3(-1.40, 0, -3.44),
+		Vector3(0.46, 0, -4.30), Vector3(0.76, 0, -2.57), Vector3(-0.52, 0, -1.89)
+	]), 7102, 1.0, 1.35)
+	spawn_gremlin("RelayGremlin", PackedVector3Array([
+		Vector3(1.47, 0, -10.09), Vector3(0.88, 0, -12.12), Vector3(2.94, 0, -14.06),
+		Vector3(3.52, 0, -16.88), Vector3(1.23, 0, -18.08), Vector3(-1.47, 0, -14.71),
+		Vector3(-0.95, 0, -11.60)
+	]), 7811, 1.09, 4.75)
 	apply_preferences()
 	player.camera.make_current()
 	if is_web and platform == "desktop":
@@ -188,12 +206,23 @@ func deploy() -> void:
 		interface.fade_in()
 
 
+func spawn_gremlin(creature_name: String, route: PackedVector3Array, variation: int, size: float, first_call: float) -> void:
+	var creature := GREMLIN.new()
+	creature.name = creature_name
+	creature.observer = player
+	creature.configure(route, variation, size, first_call)
+	add_child(creature)
+	gremlins.append(creature)
+
+
 func resume() -> void:
 	if not is_instance_valid(player) or rotated:
 		return
 	screen = "game"
 	player.camera.make_current()
 	player.set_active(true)
+	for gremlin in gremlins:
+		gremlin.set_active(true)
 	if platform == "desktop":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Input.emulate_mouse_from_touch = platform != "mobile"
@@ -293,6 +322,8 @@ func apply_preferences() -> void:
 	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][prefs.quality]
 	get_viewport().positional_shadow_atlas_size = [512, 1024, 2048][prefs.quality]
 	audio.set_level(prefs.volume)
+	for gremlin in gremlins:
+		gremlin.set_volume(prefs.volume)
 	if is_instance_valid(player):
 		player.sensitivity = prefs.sensitivity
 		player.motion = float(prefs.motion)

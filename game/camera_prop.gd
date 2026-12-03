@@ -13,7 +13,10 @@ const CARD_SLOT := Vector3(-0.156, -0.036, 0.029)
 const CARD_RELEASE := Vector3(-0.318, -0.048, 0.076)
 const DROP_PHASE := 0.365
 const GRIP := [0.54, 0.61, 0.66, 0.74, 0.49]
-const PINCH := [0.29, 0.72, 0.86, 0.96, 0.48]
+const PINCH := [0.34, 0.65, 0.75, 0.83, 0.51]
+const LATCH_HAND := [0.15, 0.64, 0.72, 0.78, 0.32]
+const RELEASE_HAND := [0.10, 0.28, 0.33, 0.40, 0.22]
+const FINGERS := ["index", "middle", "ring", "little", "thumb"]
 
 # The left wrist follows tangible contact points on the latch, the two cards,
 # and the cage. The right hand stays anchored on the forward grip.
@@ -54,9 +57,14 @@ var emitter: Marker3D
 var card: Node3D
 var card_door: Node3D
 var drive_dial: Node3D
+var focus_ring: Node3D
+var focus_rotation := 0.0
 var meter: Label3D
 var lcd: ShaderMaterial
 var lcd_capacity: Label3D
+var lcd_write: Label3D
+var lcd_warning: Label3D
+var lcd_hint: Label3D
 var indicator: StandardMaterial3D
 var diffuser: StandardMaterial3D
 var right_hand: Node3D
@@ -89,6 +97,7 @@ func _ready() -> void:
 	card.hide()
 	card_door = model.get_node("CardDoor")
 	drive_dial = model.get_node("DriveDial")
+	focus_ring = model.get_node("FocusRing")
 	lens = marker(Vector3(-0.018, 0.002, -0.372))
 	emitter = marker(Vector3(-0.014, 0.245, -0.073))
 	build_camera_display()
@@ -123,7 +132,7 @@ func build_hand(mirrored: bool) -> Node3D:
 	var skeleton := hand.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 	var rest := {}
 	var names := {}
-	for digit in ["index", "middle", "ring", "little", "thumb"]:
+	for digit in FINGERS:
 		var indices: Array[int] = []
 		for index in range(1, 4):
 			var joint := skeleton.find_bone("%s_%d" % [digit, index])
@@ -152,6 +161,16 @@ func build_camera_display() -> void:
 	lcd_capacity.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	lcd_capacity.outline_size = 3
 	lcd_capacity.outline_modulate = Color("#091416")
+	lcd_write = text_stamp(frame, "WRITING", Vector3(-0.136, 0.052, 0.1093), 29, 0.00059, Color("#a7e7cd"))
+	lcd_write.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	lcd_write.outline_size = 3
+	lcd_write.hide()
+	lcd_warning = text_stamp(frame, "SD CARD FULL", Vector3(-0.036, 0.006, 0.1097), 72, 0.00046, Color("#ffe1a8"))
+	lcd_warning.outline_size = 3
+	lcd_warning.outline_modulate = Color("#191611")
+	lcd_warning.hide()
+	lcd_hint = text_stamp(frame, "REPLACE CARD", Vector3(-0.036, -0.027, 0.1097), 38, 0.00046, Color("#dcc9a3"))
+	lcd_hint.hide()
 	text_stamp(frame, "RELAY OPTICS", Vector3(-0.044, 0.080, 0.107), 57, 0.00048, Color("#a7b1ac"))
 	text_stamp(frame, "A-30  FIELD CAMERA", Vector3(-0.042, -0.087, 0.089), 48, 0.00031, Color("#9baba9"))
 	text_stamp(frame, "AF / C", Vector3(0.099, 0.079, 0.090), 38, 0.00023, Color("#a5b4b1"))
@@ -160,6 +179,23 @@ func build_camera_display() -> void:
 	text_stamp(card, "SD  30", Vector3(-0.007, 0.002, 0.006), 63, 0.00037, Color("#e1f2f8"))
 	meter = text_stamp(frame, "SEMI  /  30", Vector3(0.018, 0.115, 0.061), 56, 0.00042, Color("#aedccb"))
 	meter.rotation.x = -PI * 0.5
+
+
+func update_display(delta: float, age: float, write_time: float, count: int, full: bool, swapping: bool, automatic: bool, focus: float) -> void:
+	var motor := focus * 0.24 + sin(age * 37.0) * (1.0 - smoothstep(0.0, 0.18, age)) * 0.014
+	focus_rotation = lerpf(focus_rotation, motor, 1.0 - exp(-14.0 * delta))
+	focus_ring.rotation.z = focus_rotation
+	var activity := smoothstep(0.0, 0.055, write_time)
+	var curtain := clampf(age / 0.14, 0.0, 1.0)
+	lcd_write.visible = activity > 0.01 and not full and not swapping
+	lcd_warning.visible = full or swapping
+	lcd_warning.text = "SD CARD FULL" if full else "CARD CHANGE"
+	lcd_hint.visible = full
+	lcd.set_shader_parameter("capture_phase", curtain)
+	lcd.set_shader_parameter("write_activity", activity)
+	lcd.set_shader_parameter("exposure_index", float(count))
+	lcd.set_shader_parameter("continuous", float(automatic))
+	lcd.set_shader_parameter("media_panel", float(full or swapping))
 
 
 func text_stamp(parent: Node3D, letters: String, pos: Vector3, font_size: int, pixel: float, tint: Color) -> Label3D:
@@ -257,14 +293,8 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	frame.rotation = Vector3(-0.061, -0.095, -0.035).lerp(Vector3.ZERO, aim_blend)
 	frame.rotation += pose[1] + Vector3(recoil * 1.18, -recoil * impulse_side * 0.18, inertia.x * 0.35 * sway) * motion
 	update_reload(reload_phase)
-	curl_hand(0, [0.43 + shutter_press * 0.33, 0.75, 0.80, 0.87, 0.59])
-	var pinch_factor := smoothstep(0.11, 0.23, reload_phase)
-	pinch_factor *= 1.0 - smoothstep(0.34, 0.435, reload_phase) + smoothstep(0.52, 0.65, reload_phase)
-	pinch_factor *= 1.0 - smoothstep(0.77, 0.89, reload_phase)
-	var left_curls: Array[float] = []
-	for i in range(5):
-		left_curls.append(lerpf(GRIP[i], PINCH[i], pinch_factor))
-	curl_hand(1, left_curls)
+	curl_hand(0, [0.40 + shutter_press * 0.24, 0.67, 0.75, 0.82, 0.47])
+	pose_left_fingers(reload_phase)
 	update_arms()
 	var text := "%s / %02d" % ["AUTO" if automatic else "SEMI", remaining]
 	if meter.text != text:
@@ -297,6 +327,39 @@ func update_reload(t: float) -> void:
 		card.rotation = Vector3(0.35, -0.34, -0.27) * (1.0 - approach)
 
 
+func pose_left_fingers(t: float) -> void:
+	var unlatch := smoothstep(0.10, 0.15, t) * (1.0 - smoothstep(0.192, 0.236, t))
+	var close := smoothstep(0.783, 0.831, t) * (1.0 - smoothstep(0.852, 0.895, t))
+	var latch_weight := maxf(unlatch, close)
+	var remove_card := smoothstep(0.214, 0.271, t) * (1.0 - smoothstep(0.349, DROP_PHASE, t))
+	var insert_card := smoothstep(0.551, 0.626, t) * (1.0 - smoothstep(0.753, 0.787, t))
+	var pinch := maxf(remove_card, insert_card)
+	var release := smoothstep(0.349, 0.393, t) * (1.0 - smoothstep(0.456, 0.55, t))
+	var curls: Array[float] = []
+	for i in range(FINGERS.size()):
+		var bend := lerpf(GRIP[i], LATCH_HAND[i], latch_weight)
+		bend = lerpf(bend, RELEASE_HAND[i], release)
+		curls.append(lerpf(bend, PINCH[i], pinch))
+	curl_hand(1, curls)
+	if latch_weight > 0.0:
+		var button := card_door.to_global(Vector3(-0.008, 0.010, -0.039))
+		move_left_wrist(button - fingertip("index", 0.024), latch_weight)
+	if pinch > 0.0 and card.visible:
+		var contacts := fingertip("index", 0.024).lerp(fingertip("thumb", 0.021), 0.5)
+		var card_edge := card.to_global(Vector3(-0.032, -0.007, 0.0))
+		move_left_wrist(card_edge - contacts, pinch)
+
+
+func fingertip(digit: String, end_length: float) -> Vector3:
+	var skeleton := skeletons[1]
+	var joint: int = bones[1][digit][2]
+	return skeleton.to_global(skeleton.get_bone_global_pose(joint) * Vector3(0.0, end_length, 0.0))
+
+
+func move_left_wrist(correction: Vector3, weight: float) -> void:
+	left_hand.global_position += correction.limit_length(0.135) * weight
+
+
 func update_arms() -> void:
 	var right_attachment := Vector3(0.59, -0.59, -0.02).lerp(Vector3(0.34, -0.56, -0.05), aim_blend)
 	var left_attachment := Vector3(-0.25, -0.57, -0.05).lerp(Vector3(-0.29, -0.53, -0.04), aim_blend)
@@ -305,30 +368,55 @@ func update_arms() -> void:
 
 
 func pose_sleeve(sleeve: Node3D, hand: Node3D, forearm: Vector3) -> void:
-	sleeve.global_position = hand.to_global(Vector3(0, 0, 0.027))
-	sleeve.look_at(to_global(forearm), global_basis.y)
+	sleeve.global_position = hand.to_global(Vector3(0, 0, 0.028))
+	var elbow := to_global(forearm)
+	var axis := (elbow - sleeve.global_position).normalized()
+	var wrist_up := hand.global_basis.y.normalized()
+	wrist_up = wrist_up.lerp(global_basis.y, 0.34).normalized()
+	sleeve.look_at(elbow, global_basis.y if absf(axis.dot(wrist_up)) > 0.94 else wrist_up)
 	sleeve.scale.z = maxf(0.55, sleeve.position.distance_to(forearm) / 0.35)
 
 
 func curl_hand(slot: int, curls: Array) -> void:
-	var index := 0
-	for name in ["index", "middle", "ring", "little", "thumb"]:
-		var amount: float = curls[index]
-		var bend := [0.72, 1.30, 0.83] if name != "thumb" else [0.33, 0.66, 0.47]
+	for digit_index in range(FINGERS.size()):
+		var name: String = FINGERS[digit_index]
+		var amount: float = curls[digit_index]
+		var bend := [0.73, 1.19, 0.72] if name != "thumb" else [0.39, 0.51, 0.36]
+		var splay: float = [-0.085, -0.028, 0.041, 0.096, -0.11][digit_index]
 		var digit: Array = bones[slot][name]
 		for i in range(3):
 			var bone: int = digit[i]
 			var rest: Quaternion = rests[slot][bone]
 			var flex := Quaternion(Vector3.RIGHT, -amount * bend[i])
+			if i == 0:
+				flex = Quaternion(Vector3.BACK, splay * (1.03 - amount)) * flex
 			skeletons[slot].set_bone_pose_rotation(bone, rest * flex)
-		index += 1
 
 
 func sample_pose(keys: Array, progress: float) -> Array:
-	for index in range(1, keys.size()):
-		var next: Array = keys[index]
-		if progress <= next[0]:
-			var last: Array = keys[index - 1]
-			var progress_in_segment := smoothstep(last[0], next[0], progress)
-			return [last[1].lerp(next[1], progress_in_segment), last[2].lerp(next[2], progress_in_segment)]
+	for i in range(1, keys.size()):
+		var next: Array = keys[i]
+		if progress > next[0]:
+			continue
+		var last: Array = keys[i - 1]
+		var before: Array = keys[maxi(0, i - 2)]
+		var after: Array = keys[mini(keys.size() - 1, i + 1)]
+		var span: float = next[0] - last[0]
+		var t := clampf((progress - last[0]) / span, 0.0, 1.0)
+		var left: Vector3 = Vector3.ZERO
+		var right: Vector3 = Vector3.ZERO
+		if i > 1:
+			left = (next[1] - before[1]) * (span * 0.56 / (next[0] - before[0]))
+		if i < keys.size() - 1:
+			right = (after[1] - last[1]) * (span * 0.56 / (after[0] - last[0]))
+		var t2 := t * t
+		var t3 := t2 * t
+		var position: Vector3 = last[1] * (2.0 * t3 - 3.0 * t2 + 1.0) + left * (t3 - 2.0 * t2 + t)
+		position += next[1] * (-2.0 * t3 + 3.0 * t2) + right * (t3 - t2)
+		var rotation: Vector3 = last[2].lerp(next[2], smoother_rotation(t))
+		return [position, rotation]
 	return [keys[-1][1], keys[-1][2]]
+
+
+func smoother_rotation(progress: float) -> float:
+	return progress * progress * (3.0 - 2.0 * progress)

@@ -1,6 +1,6 @@
 extends CharacterBody3D
 
-signal step(sprinting: bool)
+signal step(weight: float)
 
 const CAMERA_RIG = preload("res://game/camera_rig.gd")
 const STANDING := 1.64
@@ -142,7 +142,7 @@ func _physics_process(delta: float) -> void:
 	if is_on_floor():
 		if floor_was_live and air_time > 0.15:
 			landing = minf(air_time * 0.14, 0.078)
-			step.emit(false)
+			step.emit(clampf(0.43 + air_time * 0.63, 0.50, 0.85))
 		floor_was_live = true
 		air_time = 0.0
 		var footfall := floori(stride_phase)
@@ -150,7 +150,8 @@ func _physics_process(delta: float) -> void:
 		var movement := global_position - before
 		stride_phase += Vector2(movement.x, movement.z).length() / stride_length
 		if floori(stride_phase) != footfall:
-			step.emit(sprinting)
+			var weight := lerpf(0.24, 0.83, smoothstep(0.45, 5.4, horizontal.length()))
+			step.emit(weight * 0.58 if crouched else weight)
 
 
 func set_active(active: bool) -> void:

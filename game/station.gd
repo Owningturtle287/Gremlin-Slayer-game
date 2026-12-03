@@ -1,5 +1,6 @@
 extends Node3D
 
+const STATION_ATMOSPHERE = preload("res://game/station_atmosphere.gd")
 const FOCUS_TARGET = preload("res://game/focus_target.gd")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const CONCRETE = preload("res://art/concrete.webp")
@@ -23,6 +24,7 @@ var fixtures: Array[OmniLight3D] = []
 var key_lights: Array[SpotLight3D] = []
 var probes: Array[ReflectionProbe] = []
 var environment: Environment
+var atmosphere: Node3D
 var elapsed := 0.0
 var meshes := {}
 
@@ -43,6 +45,8 @@ func _ready() -> void:
 	build_corridor()
 	build_crossroads()
 	build_inspection_carriage()
+	atmosphere = STATION_ATMOSPHERE.new()
+	add_child(atmosphere)
 	add_reflections(Vector3(0, 1.57, -2.9), Vector3(7.2, 3.60, 16.1))
 	add_reflections(Vector3(0, 1.57, -16.1), Vector3(19.1, 3.60, 9.7))
 
@@ -89,7 +93,15 @@ func set_quality(quality: int) -> void:
 	environment.sdfgi_energy = 0.75
 	environment.glow_enabled = enhanced
 	environment.glow_intensity = 0.30
-	environment.glow_bloom = 0.025
+	environment.glow_bloom = 0.037
+	environment.volumetric_fog_enabled = high
+	environment.volumetric_fog_density = 0.016
+	environment.volumetric_fog_albedo = Color("#95b5bb")
+	environment.volumetric_fog_gi_inject = 0.35
+	environment.volumetric_fog_length = 27.0
+	environment.volumetric_fog_detail_spread = 1.71
+	environment.volumetric_fog_anisotropy = 0.23
+	atmosphere.set_quality(quality)
 	for light in key_lights:
 		light.shadow_enabled = quality > 0 or light == key_lights[0]
 	for probe in probes:

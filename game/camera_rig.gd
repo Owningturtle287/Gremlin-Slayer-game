@@ -37,6 +37,10 @@ var next_cue := 0
 var recovery := 0.0
 var flash_time := 0.0
 var burst_light := 0.0
+var burst_hold := 0.0
+var exposure_age := 1.0
+var write_hold := 0.0
+var exposures_taken := 0
 var preview_delay := 0.0
 var focus_delay := 0.0
 var focus_target: Node3D
@@ -115,6 +119,7 @@ func set_live(enabled: bool) -> void:
 		photo_flash.hide()
 		flash_spill.hide()
 		burst_light = 0.0
+		burst_hold = 0.0
 		assist.hide()
 		if not photo_pending:
 			sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -154,6 +159,9 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	aiming = aim_requested and not reloading
 	recovery = maxf(-AUTO_RECYCLE, recovery - delta)
 	flash_time = maxf(0.0, flash_time - delta)
+	burst_hold = maxf(0.0, burst_hold - delta)
+	exposure_age += delta
+	write_hold = maxf(0.0, write_hold - delta)
 	notice_time = maxf(0.0, notice_time - delta)
 	preview_delay -= delta
 	var old_phase := reload_phase
@@ -165,6 +173,7 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	assist.light_energy = 0.42 if aiming else 0.20
 	assist.visible = not reloading
 	prop.update_pose(delta, pace, look, aiming, reload_phase, automatic, remaining, pulse)
+	prop.update_display(delta, exposure_age, write_hold, exposures_taken, remaining == 0 and not reloading, reloading, automatic, focus_progress)
 	if old_phase < PROP.DROP_PHASE and reload_phase >= PROP.DROP_PHASE:
 		drop_used_card(eye)
 	sensor.global_transform = prop.lens.global_transform
@@ -176,19 +185,24 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	photo_flash.global_basis = sensor.global_basis
 	assist.global_basis = sensor.global_basis
 	update_focus_display(delta)
-	update_sensor(pulse)
+	update_sensor()
 
 
 func update_flash(delta: float, pulse: float) -> void:
-	# Keep a rapid burst localized and feather the light between pulses.
-	# Single exposures can use a harder main flash and a slower bounce.
-	var continuous := automatic and shutter_held and (remaining > 0 or pulse > 0.0)
-	var target := (0.70 if reduced_flash else 2.6) if continuous else 0.0
-	burst_light = lerpf(burst_light, target, 1.0 - exp(-22.0 * delta))
-	var core := (0.65 if automatic else 4.7) if reduced_flash else (1.75 if automatic else 28.0)
-	var spill := (0.25 if automatic else 1.6) if reduced_flash else (0.85 if automatic else 6.9)
-	photo_flash.light_energy = burst_light + core * pulse * pulse
-	flash_spill.light_energy = burst_light * 0.43 + spill * pow(pulse, 0.65)
+	# The burst fill is an exposure envelope. It stays up through each
+	# mechanical shutter pulse and carries over short frame-time gaps.
+	var sustained := burst_hold > 0.0
+	var rate := 44.0 if sustained else 12.0
+	burst_light = lerpf(burst_light, float(sustained), 1.0 - exp(-rate * delta))
+	var burst_core := (5.6 if reduced_flash else 27.5) * burst_light
+	var burst_spill := (1.4 if reduced_flash else 5.9) * burst_light
+	var single_core := (4.7 if reduced_flash else 28.0) * pulse * pulse
+	var single_spill := (1.6 if reduced_flash else 6.9) * pow(pulse, 0.65)
+	if automatic:
+		single_core = pulse * (0.26 if reduced_flash else 0.78)
+		single_spill = pulse * (0.08 if reduced_flash else 0.21)
+	photo_flash.light_energy = burst_core + single_core
+	flash_spill.light_energy = burst_spill + single_spill
 	photo_flash.visible = photo_flash.light_energy > 0.035
 	flash_spill.visible = flash_spill.light_energy > 0.035
 	photo_flash.shadow_enabled = dynamic_shadows and not automatic
@@ -260,16 +274,19 @@ func try_capture() -> void:
 	remaining -= 1
 	recovery = SEMI_RECYCLE if not automatic else (AUTO_RECYCLE if first_in_burst else maxf(0.0, recovery + AUTO_RECYCLE))
 	flash_time = FLASH_LENGTH
+	exposure_age = 0.0
+	write_hold = 0.28 if automatic else 0.39
+	exposures_taken += 1
+	if automatic:
+		burst_hold = 0.175
 	photo_pending = render_preview
 	prop.on_capture()
-	sound.emit("shutter")
+	sound.emit("shutter_burst" if automatic else "shutter")
 	if remaining == 0:
 		show_notice("SD CARD FULL")
 
 
-func update_sensor(pulse: float) -> void:
-	var curtain := 0.075 if automatic else (0.21 if reduced_flash else 0.43)
-	prop.lcd.set_shader_parameter("blackout", pulse * curtain)
+func update_sensor() -> void:
 	if not render_preview or (preview_delay > 0.0 and not photo_pending):
 		return
 	preview_delay = 0.050 if mobile else 0.029

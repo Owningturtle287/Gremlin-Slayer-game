@@ -176,12 +176,15 @@ for z, radius, width, material in [
     (-.357, .107, .009, frame), (-.361, .092, .006, black), (-.364, .081, .003, optics_inner),
     (-.366, .071, .003, glass)
 ]:
+    group = "FocusRing" if z == -.281 else "CameraBody"
     barrel((lens_x, .002, z), radius, width, material, segments=56)
 for z, radius, width, count in [(-.207, .110, .068, 48), (-.281, .099, .031, 42)]:
+    group = "FocusRing" if z == -.281 else "CameraBody"
     for index in range(count):
         angle = index * 2 * pi / count
         block((lens_x + cos(angle) * radius, .002 + sin(angle) * radius, z),
               (.005, .005, width), rubber_edge, .0009, rotation=((0, 0, 1), angle))
+group = "CameraBody"
 for angle in [0, pi * .5, pi, pi * 1.5]:
     block((lens_x + .103 * cos(angle), .002 + .103 * sin(angle), -.263),
           (.004, .004, .011), print_light, .001, rotation=((0, 0, 1), angle))
@@ -270,6 +273,7 @@ pivots = {
     "CardDoor": (-.198, -.029, .080),
     "BlueCard": (0, 0, 0),
     "DriveDial": (-.115, .120, .010),
+    "FocusRing": (-.018, .002, -.281),
     "FlashEmitter": (0, 0, 0),
 }
 for name, objects in pieces.items():

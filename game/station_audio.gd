@@ -1,62 +1,77 @@
 extends Node
 
 const RATE := 22050
-var loop: AudioStreamPlayer
-var effects: AudioStreamPlayer
+const STEPS := [
+	preload("res://art/audio/concrete_01.ogg"), preload("res://art/audio/concrete_04.ogg"),
+	preload("res://art/audio/concrete_02.ogg"), preload("res://art/audio/concrete_05.ogg"),
+	preload("res://art/audio/concrete_03.ogg"),
+]
+const BURST_SHUTTERS := [
+	preload("res://art/audio/shutter_burst_01.wav"),
+	preload("res://art/audio/shutter_burst_02.wav"),
+	preload("res://art/audio/shutter_burst_03.wav"),
+]
+const SINGLE_SHUTTER = preload("res://art/audio/shutter_single.wav")
+
+var ambience: AudioStreamPlayer
 var foley: AudioStreamPlayer
+var voices: AudioStreamPlaybackPolyphonic
 var camera_cues := {}
-var steps: Array[AudioStreamWAV] = []
 var step_index := 0
+var shutter_index := 0
 var loudness := 0.8
 
 
 func _ready() -> void:
-	loop = AudioStreamPlayer.new()
-	effects = AudioStreamPlayer.new()
-	effects.max_polyphony = 4
-	add_child(loop)
-	add_child(effects)
+	ambience = AudioStreamPlayer.new()
 	foley = AudioStreamPlayer.new()
-	foley.max_polyphony = 3
+	var mixer := AudioStreamPolyphonic.new()
+	mixer.polyphony = 12
+	foley.stream = mixer
+	foley.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	add_child(ambience)
 	add_child(foley)
-	loop.stream = make_sound("room", 2.0, 17)
-	for cue in [["shutter", 0.156], ["empty", 0.087], ["mode", 0.080], ["focus_lock", 0.094],
+	ambience.stream = make_sound("room", 2.0, 17)
+	for cue in [["empty", 0.087], ["mode", 0.080], ["focus_lock", 0.094],
 		["latch", 0.089], ["eject", 0.145], ["insert", 0.164], ["close", 0.130], ["card_hit", 0.14]]:
 		camera_cues[cue[0]] = make_sound(cue[0], cue[1], 40 + camera_cues.size() * 13)
-	for index in range(5):
-		steps.append(make_sound("step", 0.18, 99 + index))
 	set_level(loudness)
 	if DisplayServer.get_name() != "headless":
-		loop.play()
+		ambience.play()
+		foley.play()
+		voices = foley.get_stream_playback() as AudioStreamPlaybackPolyphonic
 
 
 func _exit_tree() -> void:
-	loop.stop()
-	effects.stop()
+	ambience.stop()
 	foley.stop()
 
 
 func set_level(level: float) -> void:
 	loudness = level
-	loop.volume_db = linear_to_db(maxf(level * 0.43, 0.0001))
-	effects.volume_db = linear_to_db(maxf(level * 0.56, 0.0001))
-	foley.volume_db = linear_to_db(maxf(level * 0.68, 0.0001))
+	ambience.volume_db = linear_to_db(maxf(level * 0.43, 0.0001))
 
 
 func play_cue(cue: String) -> void:
-	if DisplayServer.get_name() == "headless":
+	if not voices or loudness <= 0.001:
 		return
-	foley.stream = camera_cues[cue]
-	foley.play()
+	match cue:
+		"shutter":
+			voices.play_stream(SINGLE_SHUTTER, 0.0, linear_to_db(loudness * 0.54))
+		"shutter_burst":
+			voices.play_stream(BURST_SHUTTERS[shutter_index], 0.0, linear_to_db(loudness * 0.45))
+			shutter_index = (shutter_index + 1) % BURST_SHUTTERS.size()
+		_:
+			voices.play_stream(camera_cues[cue], 0.0, linear_to_db(loudness * 0.55))
 
 
-func footstep(sprinting: bool) -> void:
-	if loudness <= 0.001 or DisplayServer.get_name() == "headless":
+func footstep(weight: float) -> void:
+	if not voices or loudness <= 0.001:
 		return
-	effects.stream = steps[step_index]
-	effects.pitch_scale = (1.12 if sprinting else 1.0) + (step_index % 3 - 1) * 0.045
-	effects.play()
-	step_index = (step_index + 1) % steps.size()
+	var pitch := lerpf(0.92, 1.08, weight) + (step_index % 3 - 1) * 0.024
+	var gain := loudness * lerpf(0.072, 0.27, weight)
+	voices.play_stream(STEPS[step_index], 0.0, linear_to_db(gain), pitch)
+	step_index = (step_index + 1) % STEPS.size()
 
 
 func make_sound(kind: String, seconds: float, seed_value: int) -> AudioStreamWAV:
@@ -75,10 +90,6 @@ func make_sound(kind: String, seconds: float, seed_value: int) -> AudioStreamWAV
 				var cycles := TAU * time
 				wave = sin(cycles * 41.5) * 0.081 + sin(cycles * 56.0 + sin(cycles * 0.5)) * 0.038
 				wave += sin(cycles * 98.5) * 0.019 + sin(cycles * 111.5) * 0.012
-			"shutter":
-				wave = impact(time, 0.0, 920.0, noise) * 0.68
-				wave += impact(time, 0.029, 680.0, noise) * 0.48
-				wave += sin(TAU * (1700.0 * time + 4100.0 * time * time)) * 0.063 * exp(-time * 31.0)
 			"focus_lock":
 				wave = sin(TAU * 1660.0 * time) * 0.13 * minf(time * 150.0, 1.0) * exp(-time * 40.0)
 			"eject":
@@ -93,10 +104,6 @@ func make_sound(kind: String, seconds: float, seed_value: int) -> AudioStreamWAV
 				wave = impact(time, 0.007, 360.0, noise) * 0.36
 			"close":
 				wave = impact(time, 0.003, 420.0, noise) * 0.78 + impact(time, 0.031, 510.0, noise) * 0.46
-			"step":
-				var envelope := minf(time * 285.0, 1.0) * exp(-time * 24.0)
-				wave = (noise * 0.73 + sin(TAU * time * (87.0 - time * 150.0)) * 0.27) * envelope
-				wave += noise * 0.17 * exp(-pow((time - 0.081) * 42.0, 2.0))
 		data.encode_s16(index * 2, roundi(clampf(wave, -1.0, 1.0) * 32767))
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS

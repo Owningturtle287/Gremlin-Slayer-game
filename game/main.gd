@@ -5,6 +5,7 @@ const PLAYER = preload("res://game/player.gd")
 const INTERFACE = preload("res://game/interface.gd")
 const STATION_AUDIO = preload("res://game/station_audio.gd")
 const DEPLOY_SECONDS := 10.0
+const GALLERY_DIRECTORY := "user://captures"
 const PREFERENCES := "user://gremlin-slayer.cfg"
 
 var station: Node3D
@@ -12,16 +13,16 @@ var player: CharacterBody3D
 var preview: Camera3D
 var interface: CanvasLayer
 var audio: Node
-var android_keys: Object
 var screen := "main"
 var platform := ""
 var settings_return := "main"
 var countdown_end := 0
 var preview_time := 0.0
-var is_android := false
 var is_web := false
 var native_mobile := false
 var rotated := false
+var exposures: PackedStringArray
+var photo_index := 0
 var prefs := {
 	"resolution": 1,
 	"window": 0,
@@ -30,13 +31,13 @@ var prefs := {
 	"volume": 0.8,
 	"motion": 1,
 	"fps": 0,
+	"flash": 1,
 }
 
 
 func _ready() -> void:
-	is_android = OS.has_feature("android")
 	is_web = OS.has_feature("web")
-	native_mobile = is_android or OS.has_feature("ios")
+	native_mobile = OS.has_feature("android") or OS.has_feature("ios")
 	if is_web and JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches", true):
 		native_mobile = true
 	if native_mobile:
@@ -59,9 +60,6 @@ func _ready() -> void:
 	add_child(audio)
 	apply_preferences()
 	get_viewport().size_changed.connect(check_orientation)
-	if Engine.has_singleton("GremlinVolumeKeys"):
-		android_keys = Engine.get_singleton("GremlinVolumeKeys")
-		android_keys.connect("volume_button_pressed", on_volume)
 	check_orientation()
 	change_screen("main")
 
@@ -76,7 +74,7 @@ func _process(delta: float) -> void:
 	elif screen == "game" and is_instance_valid(player):
 		player.move_stick = interface.move_stick.value
 		player.look_stick = interface.look_stick.value
-		interface.update_gameplay(player.heading, player.flashlight.enabled, player.flashlight.focus, prefs.fps == 1)
+		interface.update_gameplay(player.heading, player.equipment, prefs.fps == 1)
 	if preview.current:
 		preview_time += delta
 		var offset := sin(preview_time * 0.19) * 0.09
@@ -90,20 +88,27 @@ func _unhandled_input(event: InputEvent) -> void:
 			"game": change_screen("pause")
 			"pause": resume()
 			"settings": change_screen(settings_return)
+			"gallery": change_screen("pause")
 			"countdown": change_screen("lobby")
 			"lobby": change_screen("platform")
 			"platform": change_screen("main")
 		get_viewport().set_input_as_handled()
 	elif screen == "game" and platform == "desktop":
-		if event.is_action_pressed("light"):
-			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and event is InputEventMouseButton:
+		if event.is_action_pressed("capture"):
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-				return
-			handle_command("light")
-		elif event.is_action_pressed("inspect"):
-			handle_command("inspect")
-		elif event.is_action_pressed("focus"):
-			handle_command("focus")
+			else:
+				handle_command("shutter_down")
+		elif event.is_action_released("capture"):
+			handle_command("shutter_up")
+		elif event.is_action_pressed("reload"):
+			handle_command("reload")
+		elif event.is_action_pressed("drive"):
+			handle_command("drive")
+		elif event.is_action_pressed("aim"):
+			player.equipment.set_aim(true)
+		elif event.is_action_released("aim"):
+			player.equipment.set_aim(false)
 
 
 func handle_command(action: String) -> void:
@@ -127,12 +132,23 @@ func handle_command(action: String) -> void:
 			change_screen("countdown")
 		"resume":
 			resume()
-		"light", "inspect", "focus":
+		"shutter_down", "shutter_up", "reload", "drive", "aim_toggle":
 			if screen == "game" and is_instance_valid(player):
 				match action:
-					"light": player.flashlight.toggle()
-					"inspect": player.flashlight.inspect()
-					"focus": player.flashlight.toggle_focus()
+					"shutter_down": player.equipment.set_shutter(true)
+					"shutter_up": player.equipment.set_shutter(false)
+					"reload": player.equipment.start_reload()
+					"drive": player.equipment.toggle_drive()
+					"aim_toggle": player.equipment.set_aim(not player.equipment.aim_requested)
+		"gallery":
+			exposures = DirAccess.get_files_at(GALLERY_DIRECTORY) if DirAccess.dir_exists_absolute(GALLERY_DIRECTORY) else PackedStringArray()
+			photo_index = maxi(0, exposures.size() - 1)
+			change_screen("gallery")
+			refresh_gallery()
+		"previous_photo", "next_photo":
+			if not exposures.is_empty():
+				photo_index = clampi(photo_index + (-1 if action == "previous_photo" else 1), 0, exposures.size() - 1)
+				refresh_gallery()
 		"main", "platform", "lobby", "pause":
 			change_screen(action)
 
@@ -145,8 +161,8 @@ func change_screen(next: String) -> void:
 			remove_child(player)
 			player.queue_free()
 			player = null
+	Input.emulate_mouse_from_touch = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	update_android_capture(false)
 	if not is_instance_valid(player):
 		preview.make_current()
 	if screen != "countdown":
@@ -160,7 +176,9 @@ func deploy() -> void:
 	add_child(player)
 	player.mobile_mode = platform == "mobile"
 	player.step.connect(audio.footstep)
-	player.flashlight.changed.connect(audio.click)
+	player.equipment.mobile = player.mobile_mode or native_mobile
+	player.equipment.sound.connect(audio.play_cue)
+	player.equipment.photograph.connect(save_photo)
 	apply_preferences()
 	player.camera.make_current()
 	if is_web and platform == "desktop":
@@ -178,8 +196,8 @@ func resume() -> void:
 	player.set_active(true)
 	if platform == "desktop":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	interface.show_gameplay(platform == "mobile", is_android, prefs.fps == 1)
-	update_android_capture(platform == "mobile")
+	Input.emulate_mouse_from_touch = platform != "mobile"
+	interface.show_gameplay(platform == "mobile", prefs.fps == 1)
 
 
 func check_orientation() -> void:
@@ -199,14 +217,25 @@ func check_orientation() -> void:
 	interface.set_portrait(rotated)
 
 
-func on_volume(direction: int) -> void:
-	if screen == "game" and platform == "mobile":
-		handle_command("light" if direction > 0 else "inspect")
+func save_photo(exposure: Image) -> void:
+	var folder_result := DirAccess.make_dir_recursive_absolute(GALLERY_DIRECTORY)
+	if folder_result != OK:
+		player.equipment.show_notice("PHOTO STORAGE UNAVAILABLE")
+		return
+	var stamp := int(Time.get_unix_time_from_system() * 1000)
+	var path := GALLERY_DIRECTORY.path_join("exposure_%013d.jpg" % stamp)
+	while FileAccess.file_exists(path):
+		stamp += 1
+		path = GALLERY_DIRECTORY.path_join("exposure_%013d.jpg" % stamp)
+	if exposure.save_jpg(path, 0.92) != OK:
+		player.equipment.show_notice("PHOTO COULD NOT BE SAVED")
 
 
-func update_android_capture(active: bool) -> void:
-	if is_instance_valid(android_keys):
-		android_keys.call("set_capture_enabled", active)
+func refresh_gallery() -> void:
+	var picture: Image
+	if not exposures.is_empty():
+		picture = Image.load_from_file(GALLERY_DIRECTORY.path_join(exposures[photo_index]))
+	interface.show_photo(picture, photo_index, exposures.size())
 
 
 func _notification(what: int) -> void:
@@ -218,6 +247,7 @@ func _notification(what: int) -> void:
 			"pause": resume()
 			"lobby", "countdown": change_screen("platform")
 			"settings": change_screen(settings_return)
+			"gallery": change_screen("pause")
 			"platform": change_screen("main")
 
 
@@ -243,6 +273,7 @@ func load_preferences() -> void:
 	prefs.volume = clampf(float(config.get_value("game", "volume", prefs.volume)), 0.0, 1.0)
 	prefs.motion = clampi(int(config.get_value("game", "motion", prefs.motion)), 0, 1)
 	prefs.fps = clampi(int(config.get_value("game", "fps", prefs.fps)), 0, 1)
+	prefs.flash = clampi(int(config.get_value("game", "flash", prefs.flash)), 0, 1)
 
 
 func apply_preferences() -> void:
@@ -264,8 +295,8 @@ func apply_preferences() -> void:
 	if is_instance_valid(player):
 		player.sensitivity = prefs.sensitivity
 		player.motion = float(prefs.motion)
-		player.flashlight.motion = float(prefs.motion)
-		player.flashlight.beam.shadow_enabled = prefs.quality > 0
+		player.equipment.prop.motion = float(prefs.motion)
+		player.equipment.reduced_flash = prefs.flash == 0
 
 
 func configure_inputs() -> void:
@@ -273,14 +304,14 @@ func configure_inputs() -> void:
 		["move_forward", [KEY_W, KEY_UP]], ["move_back", [KEY_S, KEY_DOWN]],
 		["move_left", [KEY_A, KEY_LEFT]], ["move_right", [KEY_D, KEY_RIGHT]],
 		["sprint", [KEY_SHIFT]], ["crouch", [KEY_CTRL, KEY_C]], ["jump", [KEY_SPACE]],
-		["inspect", [KEY_R]], ["light", [KEY_F]], ["focus", []]
+		["reload", [KEY_R]], ["drive", [KEY_B]], ["capture", []], ["aim", []]
 	]:
 		InputMap.add_action(binding[0])
 		for key in binding[1]:
 			var event := InputEventKey.new()
 			event.physical_keycode = key
 			InputMap.action_add_event(binding[0], event)
-	for binding in [["light", MOUSE_BUTTON_LEFT], ["focus", MOUSE_BUTTON_RIGHT]]:
+	for binding in [["capture", MOUSE_BUTTON_LEFT], ["aim", MOUSE_BUTTON_RIGHT]]:
 		var event := InputEventMouseButton.new()
 		event.button_index = binding[1]
 		InputMap.action_add_event(binding[0], event)

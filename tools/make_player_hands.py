@@ -1,0 +1,379 @@
+"""Build the original skinned first-person hand and cloth sleeve meshes.
+
+Run with Blender 4.3+:
+blender --background --factory-startup --python tools/make_player_hands.py
+"""
+import json
+import math
+import struct
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+OUT = Path(__file__).resolve().parents[1] / "art/equipment"
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete(use_global=False)
+
+# Fingers extend along +Y here, which becomes -Z in Godot. +Z is the back of the hand.
+DIGITS = {
+    "index": [(-.025, .077, .001), (-.032, .119, .004), (-.034, .148, .002), (-.034, .173, -.001)],
+    "middle": [(-.005, .083, .003), (-.006, .130, .004), (-.006, .162, .001), (-.005, .185, -.003)],
+    "ring": [(.016, .079, .001), (.020, .121, .002), (.022, .149, 0), (.023, .172, -.002)],
+    "little": [(.035, .070, -.002), (.045, .104, -.001), (.049, .127, -.002), (.051, .146, -.005)],
+    "thumb": [(-.035, .029, -.004), (-.054, .054, -.005), (-.068, .077, -.008), (-.078, .101, -.011)],
+}
+WIDTHS = {
+    "index": [.0118, .0101, .0090],
+    "middle": [.0120, .0107, .0094],
+    "ring": [.0114, .0100, .0087],
+    "little": [.0094, .0087, .0075],
+    "thumb": [.0149, .0131, .0108],
+}
+
+
+def shader(name, color, roughness, vertex_color=False):
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    bsdf = material.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = (*color, 1)
+    bsdf.inputs["Roughness"].default_value = roughness
+    if vertex_color:
+        attr = material.node_tree.nodes.new("ShaderNodeVertexColor")
+        attr.layer_name = "Color"
+        material.node_tree.links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
+    return material
+
+
+cloth = shader("Olive slate twill", (.08, .094, .076), .87, True)
+cuff = shader("Elastic cuff", (.026, .032, .027), .88)
+seam = shader("Sewn seam", (.05, .060, .051), .9)
+
+parts = []
+
+
+def active(obj):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def ball(position, dimensions, orientation=None):
+    rotation = orientation.to_matrix() if orientation else None
+    parts.append((position, dimensions, rotation))
+
+
+def skin_mesh():
+    spacing = .0027
+    minimum = np.array((-.108, -.047, -.038))
+    maximum = np.array((.070, .202, .037))
+    axes = [np.arange(low, high, spacing, dtype=np.float32) for low, high in zip(minimum, maximum)]
+    coordinates = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1)
+    field = np.full(coordinates.shape[:3], 1.0, dtype=np.float32)
+    for center, radii, rotation in parts:
+        space = coordinates - np.array(center, dtype=np.float32)
+        if rotation is not None:
+            space = space @ np.array(rotation, dtype=np.float32)
+        scales = np.array(radii, dtype=np.float32)
+        k0 = np.linalg.norm(space / scales, axis=-1)
+        k1 = np.linalg.norm(space / (scales * scales), axis=-1)
+        distance = k0 * (k0 - 1.0) / np.maximum(k1, 1e-5)
+        distance = np.where(k0 < .0001, -min(radii), distance)
+        blend = np.maximum(.005 - np.abs(field - distance), 0)
+        field = np.minimum(field, distance) - blend * blend / .020
+
+    corners = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+               (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+    tetrahedra = [(0, 1, 2, 6), (0, 2, 3, 6), (0, 3, 7, 6),
+                  (0, 7, 4, 6), (0, 4, 5, 6), (0, 5, 1, 6)]
+    nx, ny, nz = field.shape
+    corners_at = [field[x:nx - 1 + x, y:ny - 1 + y, z:nz - 1 + z] for x, y, z in corners]
+    states = np.stack([samples < 0 for samples in corners_at], axis=0)
+    cells = np.argwhere(np.any(states, axis=0) & ~np.all(states, axis=0))
+    vertices, faces, edges = [], [], {}
+    for ix, iy, iz in cells.tolist():
+        sample = [float(field[ix + x, iy + y, iz + z]) for x, y, z in corners]
+        positions = [Vector((axes[0][ix + x], axes[1][iy + y], axes[2][iz + z]))
+                     for x, y, z in corners]
+        ids = [((ix + x) * ny + iy + y) * nz + iz + z for x, y, z in corners]
+
+        def cut(a, b):
+            key = tuple(sorted((ids[a], ids[b])))
+            if key not in edges:
+                point = positions[a].lerp(positions[b], sample[a] / (sample[a] - sample[b]))
+                edges[key] = len(vertices)
+                vertices.append(point)
+            return edges[key]
+
+        for tetra in tetrahedra:
+            inside = [index for index in tetra if sample[index] < 0]
+            outside = [index for index in tetra if sample[index] >= 0]
+            if not inside or not outside:
+                continue
+            outward = positions[outside[0]] - positions[inside[0]]
+            if len(inside) == 2:
+                a, b = inside
+                c, d = outside
+                ring = [cut(a, c), cut(a, d), cut(b, d), cut(b, c)]
+            else:
+                one, many = (inside, outside) if len(inside) == 1 else (outside, inside)
+                ring = [cut(one[0], index) for index in many]
+            p, q, r = (vertices[index] for index in ring[:3])
+            if (q - p).cross(r - p).dot(outward) < 0:
+                ring.reverse()
+            faces.append(ring)
+    mesh = bpy.data.meshes.new("Continuous hand surface")
+    mesh.from_pydata(vertices, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new("Hand skin", mesh)
+    bpy.context.collection.objects.link(obj)
+    return obj
+
+
+ball((0, .018, -.003), (.034, .045, .021))
+ball((.001, .047, -.002), (.043, .037, .022))
+ball((.002, .065, .000), (.047, .028, .019))
+ball((-.024, .044, -.011), (.022, .031, .016))
+ball((.024, .037, -.010), (.021, .035, .014))
+ball((-.002, -.014, -.003), (.030, .029, .019))
+for name, coordinates in DIGITS.items():
+    radii = WIDTHS[name]
+    for index, radius in enumerate(radii):
+        start, end = Vector(coordinates[index]), Vector(coordinates[index + 1])
+        direction = end - start
+        # Overlap successive ellipsoids to make a continuous hand.
+        half_length = direction.length * .55 + radius * .63
+        center = start.lerp(end, .46 if index == 2 else .5)
+        if index == 2:
+            half_length = direction.length * .48 + radius * .34
+        ball(center, (radius, half_length, radius * .85), direction.to_track_quat("Y", "Z"))
+        if index < 2:
+            ball(end + Vector((0, 0, .0010)), (radius * .89, radius * .76, radius * .88))
+        if index == 0 and name != "thumb":
+            ball(start + Vector((0, -.004, .003)), (radius * 1.15, radius, radius * .93))
+
+hand = skin_mesh()
+active(hand)
+smooth = hand.modifiers.new("Skin smoothing", "SMOOTH")
+smooth.factor = .58
+smooth.iterations = 4
+bpy.ops.object.modifier_apply(modifier=smooth.name)
+decimate = hand.modifiers.new("Game geometry", "DECIMATE")
+decimate.ratio = .63
+bpy.ops.object.modifier_apply(modifier=decimate.name)
+bone_names = ["palm"]
+bone_ranges = [(Vector((0, 0, 0)), Vector((0, .073, 0)))]
+parent_indices = [-1]
+for name, coordinates in DIGITS.items():
+    parent = 0
+    for index, (first, last) in enumerate(zip(coordinates, coordinates[1:])):
+        bone_names.append(f"{name}_{index + 1}")
+        bone_ranges.append((Vector(first), Vector(last)))
+        parent_indices.append(parent)
+        parent = len(bone_names) - 1
+
+
+def distance_to(segment, point):
+    first, last = segment
+    direction = last - first
+    t = max(0, min(1, (point - first).dot(direction) / direction.length_squared))
+    return (first.lerp(last, t) - point).length
+
+
+def color_skin(x, y, z):
+    grain = .027 * math.sin(x * 740 + y * 261 + z * 550) * math.sin(y * 990 - z * 312)
+    darker = .08 * (1 - max(0, min(1, (z + .018) / .029)))
+    warmth = .035 if y > .105 else 0
+    return (.425 + grain - darker + warmth, .218 + .64 * grain - darker, .143 + .47 * grain - .82 * darker, 1.0)
+
+
+def skin_weights(point):
+    candidates = []
+    for digit, (name, coordinates) in enumerate(DIGITS.items()):
+        start = Vector(coordinates[0])
+        offset = (point - start).dot((Vector(coordinates[1]) - start).normalized())
+        if offset < -.015:
+            continue
+        joints = [digit * 3 + i for i in (1, 2, 3)]
+        distances = [distance_to(bone_ranges[joint], point) for joint in joints]
+        if min(distances) < .023:
+            candidates.append((min(distances), joints, distances, offset))
+    if not candidates:
+        return [0, 0, 0, 0], [1, 0, 0, 0]
+    _, joints, distances, offset = min(candidates, key=lambda row: row[0])
+    palm = math.exp(-((max(0, offset + .006)) / .013) ** 2) * .85
+    weights = [math.exp(-((d - min(distances)) / .007) ** 2) for d in distances]
+    weights = [w / sum(weights) * (1 - palm) for w in weights]
+    return [*joints, 0], [*weights, palm]
+
+
+for face in hand.data.polygons:
+    face.use_smooth = True
+nails = []
+# Curved nails are skinned to the distal bones with individually shaped edges.
+for name, coordinates in DIGITS.items():
+    first, last = Vector(coordinates[-2]), Vector(coordinates[-1])
+    length = (last - first).length
+    direction = (last - first).normalized()
+    across = direction.cross(Vector((0, 0, 1))).normalized()
+    radius = WIDTHS[name][-1]
+    verts = []
+    columns = 7
+    rows = 8
+    for j in range(rows):
+        t = j / (rows - 1)
+        narrow = (.60 + .36 * math.sin(math.pi * t * .80))
+        for i in range(columns):
+            edge = (i / (columns - 1) - .5) * 2
+            p = first + direction * (length * (.40 + .58 * t))
+            if j == rows - 1:
+                p -= direction * (edge * edge) * .0019
+            p += across * (edge * radius * .64 * narrow)
+            p.z += radius * (.88 - .20 * edge * edge - .19 * t * t)
+            verts.append(tuple(p))
+    faces = []
+    for j in range(rows - 1):
+        for i in range(columns - 1):
+            k = j * columns + i
+            faces.append([k, k + 1, k + columns + 1, k + columns])
+    mesh = bpy.data.meshes.new(f"{name.title()} nail")
+    mesh.from_pydata(verts, [], faces)
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.collection.objects.link(obj)
+    for face in mesh.polygons:
+        face.use_smooth = True
+
+    nails.append((obj, bone_names.index(f"{name}_3"), (rows - 2) * (columns - 1)))
+
+# Low-cost irregular cloth rings provide a proper forearm silhouette and cuff.
+verts = []
+sides = 48
+rings = 29
+for j in range(rings):
+    t = j / (rings - 1)
+    y = t * .36
+    for i in range(sides):
+        a = i * math.tau / sides
+        fold = (.0025 * math.sin(a * 7 + t * 17) + .0018 * math.sin(a * 10 - t * 26))
+        fold *= (.2 + .8 * min(1, t * 6))
+        if j < 4:
+            fold = .0011 * math.sin(a * 20) + (.0013 if j in (1, 3) else 0)
+        rx = .033 + .027 * math.sin(t * math.pi * .51) + fold
+        rz = .029 + .024 * math.sin(t * math.pi * .51) + fold
+        verts.append((rx * math.cos(a), y, rz * math.sin(a)))
+faces = []
+for j in range(rings - 1):
+    for i in range(sides):
+        n = (i + 1) % sides
+        faces.append([j * sides + i, (j + 1) * sides + i, (j + 1) * sides + n, j * sides + n])
+mesh = bpy.data.meshes.new("Tailored sleeve surface")
+mesh.from_pydata(verts, [], faces)
+sleeve = bpy.data.objects.new("Sleeve", mesh)
+bpy.context.collection.objects.link(sleeve)
+for material in [cloth, cuff, seam]:
+    mesh.materials.append(material)
+surface = mesh.color_attributes.new(name="Color", type="FLOAT_COLOR", domain="POINT")
+for vertex in mesh.vertices:
+    x, y, z = vertex.co
+    t = .007 * math.sin(x * 851 + y * 633 + z * 135) + .007 * math.sin(y * 468 - z * 119)
+    surface.data[vertex.index].color = (.093 + t, .102 + t, .086 + t, 1)
+for face in mesh.polygons:
+    j, i = divmod(face.index, sides)
+    face.material_index = 1 if j < 3 else (2 if i in (8, 9) or (j in (3, 9) and i % 3 != 0) else 0)
+    face.use_smooth = True
+
+OUT.mkdir(parents=True, exist_ok=True)
+active(sleeve)
+bpy.ops.export_scene.gltf(filepath=str(OUT / "sleeve.glb"), export_format="GLB", use_selection=True,
+                          export_texcoords=False, export_animations=False)
+# Write standard glTF skinning directly so the three joint weights on each
+# finger remain identical across Blender versions and Godot's importer.
+def write_hand_glb():
+    basis = Matrix(((1, 0, 0), (0, 0, 1), (0, -1, 0)))
+    nodes = [{"name": "HandSkeleton", "children": [1]}]
+    doc = {"asset": {"version": "2.0", "generator": "Gremlin Slayer hand authoring"},
+           "scenes": [{"nodes": [0]}], "scene": 0, "nodes": nodes, "meshes": [],
+           "buffers": [{}], "bufferViews": [], "accessors": [], "skins": [], "materials": []}
+
+    for name, color, roughness in [
+        ("Tonal skin", (1, 1, 1, 1), .63),
+        ("Semi-matte fingernails", (.50, .294, .228, 1), .44),
+        ("Fingernail tips", (.66, .461, .389, 1), .54)
+    ]:
+        doc["materials"].append({"name": name, "pbrMetallicRoughness": {
+            "baseColorFactor": color, "metallicFactor": 0.0, "roughnessFactor": roughness}})
+    data = bytearray()
+
+    def accessor(array, kind, component=5126, limits=False, normalized=False):
+        while len(data) % 4:
+            data.append(0)
+        view = len(doc["bufferViews"])
+        payload = array.tobytes()
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(payload)})
+        data.extend(payload)
+        index = len(doc["accessors"])
+        result = {"bufferView": view, "componentType": component, "count": len(array), "type": kind}
+        if limits:
+            result.update(min=array.min(axis=0).tolist(), max=array.max(axis=0).tolist())
+        if normalized:
+            result["normalized"] = True
+        doc["accessors"].append(result)
+        return index
+
+    matrices = []
+    for name, (head, tail), parent in zip(bone_names, bone_ranges, parent_indices):
+        rotation = (tail - head).to_track_quat("Y", "Z").to_matrix()
+        matrix = (basis @ rotation).to_4x4()
+        matrix.translation = basis @ head
+        local = matrices[parent].inverted() @ matrix if parent >= 0 else matrix
+        node_index = len(nodes)
+        q = local.to_quaternion()
+        nodes.append({"name": name, "translation": list(local.translation), "rotation": [q.x, q.y, q.z, q.w]})
+        if parent >= 0:
+            nodes[parent + 1].setdefault("children", []).append(node_index)
+        matrices.append(matrix)
+    inverse = np.array([np.array(m.inverted()).T.flatten() for m in matrices], dtype="<f4")
+    doc["skins"].append({"joints": list(range(1, len(matrices) + 1)),
+                         "inverseBindMatrices": accessor(inverse, "MAT4"), "skeleton": 1})
+
+    def mesh(obj, joint=-1, tip_start=-1):
+        source = obj.data
+        source.calc_loop_triangles()
+        points = np.array([list(basis @ v.co) for v in source.vertices], dtype="<f4")
+        normals = np.array([list(basis @ v.normal) for v in source.vertices], dtype="<f4")
+        weighting = [skin_weights(v.co) if joint < 0 else ([joint, 0, 0, 0], [1, 0, 0, 0])
+                     for v in source.vertices]
+        joints = np.array([w[0] for w in weighting], dtype=np.uint8)
+        weights = np.array([w[1] for w in weighting], dtype="<f4")
+        attrs = {"POSITION": accessor(points, "VEC3", limits=True), "NORMAL": accessor(normals, "VEC3"),
+                 "JOINTS_0": accessor(joints, "VEC4", 5121), "WEIGHTS_0": accessor(weights, "VEC4")}
+        material_indices = {}
+        if joint < 0:
+            rgba = np.array([color_skin(*v.co) for v in source.vertices])
+            rgba = np.clip(np.round(rgba * 255), 0, 255).astype(np.uint8)
+            attrs["COLOR_0"] = accessor(rgba, "VEC4", 5121, normalized=True)
+        for triangle in source.loop_triangles:
+            material = 0 if joint < 0 else (2 if triangle.polygon_index >= tip_start else 1)
+            material_indices.setdefault(material, []).extend(triangle.vertices)
+        primitives = []
+        for material, indices in material_indices.items():
+            index_array = np.array(indices, dtype="<u2")
+            primitives.append({"attributes": attrs, "indices": accessor(index_array, "SCALAR", 5123),
+                               "material": material})
+        nodes[0]["children"].append(len(nodes))
+        nodes.append({"name": obj.name, "mesh": len(doc["meshes"]), "skin": 0})
+        doc["meshes"].append({"primitives": primitives})
+
+    mesh(hand)
+    for nail_obj, joint, tip_start in nails:
+        mesh(nail_obj, joint, tip_start)
+    doc["buffers"][0]["byteLength"] = len(data)
+    packed_json = json.dumps(doc, separators=(",", ":")).encode()
+    packed_json += b" " * (-len(packed_json) % 4)
+    data.extend(b"\0" * (-len(data) % 4))
+    header = struct.pack("<5I", 0x46546C67, 2, 28 + len(packed_json) + len(data), len(packed_json), 0x4E4F534A)
+    (OUT / "hand.glb").write_bytes(header + packed_json + struct.pack("<2I", len(data), 0x004E4942) + data)
+
+
+write_hand_glb()

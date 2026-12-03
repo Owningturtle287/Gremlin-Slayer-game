@@ -36,18 +36,32 @@ func run() -> void:
 	var movement: Control = game.interface.move_stick
 	var look: Control = game.interface.look_stick
 	tap(1, movement.get_global_rect().get_center() + Vector2(0, -60), true)
-	tap(2, look.get_global_rect().get_center() + Vector2(60, 0), true)
+	var look_center := look.get_global_rect().get_center()
+	tap(2, look_center, true)
+	drag(2, look_center + Vector2(60, 0))
+	var shoot: Button = game.interface.touch_buttons[2]
+	tap(3, shoot.get_global_rect().get_center(), true)
+	tap(3, shoot.get_global_rect().get_center(), false)
 	await create_timer(0.55).timeout
 	expect(movement.value.y < -0.5 and look.value.x > 0.5, "both touch sticks track separate fingers")
 	expect(player.global_position.distance_to(spawn) > 0.75 and absf(player.heading) > 0.3, "the sticks move and turn the player")
+	expect(player.equipment.remaining == 29, "a third finger can shoot while both sticks are held")
 	tap(1, movement.get_global_rect().get_center(), false)
 	tap(2, look.get_global_rect().get_center(), false)
 	await process_frame
 	expect(movement.value == Vector2.ZERO and look.value == Vector2.ZERO, "released sticks reset")
-	game.on_volume(1)
-	expect(not player.flashlight.enabled, "volume-up invokes flashlight action during mobile play")
-	game.on_volume(-1)
-	expect(player.flashlight.inspection < 1.0, "volume-down invokes equipment inspection")
+	tap(2, look_center, true)
+	tap(2, look_center, false)
+	tap(2, look_center, true)
+	tap(2, look_center, false)
+	await process_frame
+	await process_frame
+	expect(player.equipment.aiming, "a right-stick double tap toggles aim")
+	var reload_button: Button = game.interface.touch_buttons[1]
+	tap(4, reload_button.get_global_rect().get_center(), true)
+	tap(4, reload_button.get_global_rect().get_center(), false)
+	await process_frame
+	expect(player.equipment.reloading, "the touch reload button starts a card swap")
 	game.handle_command("pause")
 	press("MAIN MENU")
 	press("PLAY")
@@ -63,8 +77,26 @@ func run() -> void:
 	await create_timer(0.6).timeout
 	Input.action_release("move_forward")
 	expect(player.global_position.z < before.z - 0.9 and player.is_on_floor(), "desktop movement follows the 3D floor")
-	game.handle_command("focus")
-	expect(player.flashlight.focus, "desktop flashlight focus changes")
+	var equipment: Node3D = player.equipment
+	equipment.set_aim(true)
+	await create_timer(0.56).timeout
+	expect(equipment.aiming and is_instance_valid(equipment.focus_target), "aim tracks the moving calibration carriage")
+	equipment.set_shutter(true)
+	equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)
+	equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)
+	expect(equipment.remaining == 29, "semi-auto captures only once while held")
+	equipment.set_shutter(false)
+	equipment.toggle_drive()
+	equipment.set_shutter(true)
+	for index in range(35):
+		equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)
+	expect(equipment.remaining == 0, "full-auto stops after the thirtieth exposure")
+	equipment.set_shutter(false)
+	equipment.start_reload()
+	equipment.update_pose(1.02, 0, Vector2.ZERO, player.camera)
+	expect(equipment.remaining == 0 and equipment.prop.card.visible, "reload shows the blue card before refilling")
+	equipment.update_pose(1.66, 0, Vector2.ZERO, player.camera)
+	expect(not equipment.reloading and equipment.remaining == 30, "the completed swap refills the card")
 	game.handle_command("pause")
 	expect(game.screen == "pause" and not player.controls_active, "pause releases gameplay input")
 	press("RESUME")
@@ -87,6 +119,13 @@ func tap(index: int, position: Vector2, pressed: bool) -> void:
 	event.index = index
 	event.position = position
 	event.pressed = pressed
+	Input.parse_input_event(event)
+
+
+func drag(index: int, position: Vector2) -> void:
+	var event := InputEventScreenDrag.new()
+	event.index = index
+	event.position = position
 	Input.parse_input_event(event)
 
 

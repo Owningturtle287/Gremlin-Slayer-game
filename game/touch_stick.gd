@@ -1,9 +1,15 @@
 extends Control
 
+signal double_tapped
+
 var value := Vector2.ZERO
 var finger := -1
 var visual := Vector2.ZERO
-var caption := ""
+var tap_to_aim := false
+var touch_begin := Vector2.ZERO
+var touch_time := 0
+var last_tap := -1000
+var dragged := false
 var center := Vector2.ZERO
 var reach := 49.0
 
@@ -18,6 +24,7 @@ func set_enabled(enabled: bool) -> void:
 	set_process_input(enabled)
 	if not enabled:
 		finger = -1
+		last_tap = -1000
 		value = Vector2.ZERO
 		visual = Vector2.ZERO
 		queue_redraw()
@@ -27,16 +34,39 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed and finger == -1 and get_global_rect().has_point(event.position):
 			finger = event.index
-			update_value(event.position - global_position - size * 0.5)
+			touch_begin = event.position
+			touch_time = Time.get_ticks_msec()
+			dragged = false
+			if not tap_to_aim:
+				update_value(event.position - global_position - size * 0.5)
 			get_viewport().set_input_as_handled()
 		elif finger == event.index and (not event.pressed or event.canceled):
 			finger = -1
 			value = Vector2.ZERO
+			if tap_to_aim:
+				check_tap(event)
 			queue_redraw()
 			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag and event.index == finger:
-		update_value(event.position - global_position - size * 0.5)
+		dragged = dragged or event.position.distance_squared_to(touch_begin) > 144.0
+		if tap_to_aim:
+			if dragged:
+				update_value(event.position - touch_begin)
+		else:
+			update_value(event.position - global_position - size * 0.5)
 		get_viewport().set_input_as_handled()
+
+
+func check_tap(event: InputEventScreenTouch) -> void:
+	var now := Time.get_ticks_msec()
+	if event.canceled or dragged or not get_global_rect().has_point(event.position) or now - touch_time > 225:
+		last_tap = -1000
+		return
+	if now - last_tap <= 315:
+		last_tap = -1000
+		double_tapped.emit()
+	else:
+		last_tap = now
 
 
 func _process(delta: float) -> void:

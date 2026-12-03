@@ -6,6 +6,8 @@ signal preference(key: String, value: Variant)
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const MEDIUM = preload("res://art/fonts/BarlowCondensed-Medium.ttf")
 const MENU_SHADER = preload("res://game/menu_grade.gdshader")
+const SIGHT = preload("res://game/sight.gd")
+const TOUCH_ACTION = preload("res://game/touch_action.gd")
 const TOUCH_STICK = preload("res://game/touch_stick.gd")
 const INK := Color("#e3e5db")
 const MUTED := Color("#9faeab")
@@ -26,12 +28,17 @@ var move_stick: Control
 var look_stick: Control
 var item_status: Label
 var compass: Label
+var focus_status: Label
 var fps: Label
 var count: Label
 var focused: Button
 var content: Label
 var tween: Tween
 var reticle: Control
+var touch_buttons: Array[Button] = []
+var drive_button: Button
+var photo_view: TextureRect
+var photo_status: Label
 
 
 func _ready() -> void:
@@ -139,6 +146,7 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			slider("Look sensitivity", "sensitivity", 0.3, 2.5, prefs.sensitivity)
 			slider("Master volume", "volume", 0.0, 1.0, prefs.volume)
 			options("Camera motion", "motion", ["Reduced", "Full"], prefs.motion)
+			options("Shutter flash", "flash", ["Reduced", "Full"], prefs.flash)
 			options("FPS counter", "fps", ["Off", "On"], prefs.fps)
 			spacer(6)
 			button(column, "BACK", "back")
@@ -147,8 +155,27 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			title("PAUSED")
 			spacer(16)
 			button(column, "RESUME", "resume", true)
+			button(column, "PHOTOGRAPHS", "gallery")
 			button(column, "SETTINGS", "settings")
 			button(column, "MAIN MENU", "main")
+		"gallery":
+			kicker("RELAY OPTICS")
+			title("PHOTOGRAPHS")
+			photo_status = label("", 21, MUTED)
+			column.add_child(photo_status)
+			spacer(17)
+			button(column, "PREVIOUS", "previous_photo")
+			button(column, "NEXT", "next_photo")
+			button(column, "BACK", "pause")
+			photo_view = TextureRect.new()
+			photo_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			photo_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			photo_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			menu_content.add_child(photo_view)
+			photo_view.anchor_left = 0.43
+			photo_view.anchor_right = 0.95
+			photo_view.anchor_top = 0.21
+			photo_view.anchor_bottom = 0.84
 		"exited":
 			kicker("GREMLIN SLAYER")
 			title("GAME CLOSED")
@@ -173,14 +200,16 @@ func build_hud() -> void:
 	compass = label("N   ·   000°", 20, INK, BOLD)
 	compass.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(hud, compass, Vector2(0.5, 0), Vector2(-105, 26), Vector2(210, 28))
+	focus_status = label("", 16, MUTED, BOLD)
+	focus_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(hud, focus_status, Vector2(0.5, 0), Vector2(-145, 56), Vector2(290, 22))
 	fps = label("", 16, MUTED)
 	place(hud, fps, Vector2(0, 0), Vector2(37, 82), Vector2(200, 25))
-	var center := ColorRect.new()
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	center.color = Color(0.88, 0.92, 0.87, 0.66)
-	place(hud, center, Vector2(0.5, 0.5), Vector2(-1, -1), Vector2(2, 2))
-	reticle = center
-	item_status = label("FLASHLIGHT  /  ON", 21, INK, BOLD)
+	reticle = SIGHT.new()
+	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(reticle)
+	reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	item_status = label("SD  30 / 30   ·   SEMI", 24, INK, BOLD)
 	item_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(hud, item_status, Vector2(0.5, 1), Vector2(-185, -75), Vector2(370, 30))
 	content = label("", 17, MUTED)
@@ -193,40 +222,74 @@ func build_hud() -> void:
 	mobile.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	move_stick = TOUCH_STICK.new()
 	look_stick = TOUCH_STICK.new()
+	look_stick.tap_to_aim = true
+	look_stick.double_tapped.connect(func() -> void: command.emit("aim_toggle"))
 	place(mobile, move_stick, Vector2(0, 1), Vector2(34, -195), Vector2(158, 158))
 	place(mobile, look_stick, Vector2(1, 1), Vector2(-192, -195), Vector2(158, 158))
 	var move_label := label("MOVE", 17, MUTED, BOLD)
-	var look_label := label("LOOK", 17, MUTED, BOLD)
+	var look_label := label("DOUBLE-TAP TO AIM", 17, MUTED, BOLD)
 	move_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	look_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(mobile, move_label, Vector2(0, 1), Vector2(34, -33), Vector2(158, 23))
 	place(mobile, look_label, Vector2(1, 1), Vector2(-192, -33), Vector2(158, 23))
-	place(mobile, make_button("PAUSE", "pause"), Vector2(1, 0), Vector2(-164, 25), Vector2(127, 46))
-	place(mobile, make_button("LIGHT", "light"), Vector2(1, 1), Vector2(-338, -185), Vector2(133, 68))
-	place(mobile, make_button("CHECK", "inspect"), Vector2(1, 1), Vector2(-338, -106), Vector2(133, 68))
+	add_touch_button(mobile, "PAUSE", "pause", Vector2(1, 0), Vector2(-164, 25), Vector2(127, 51))
+	add_touch_button(mobile, "RELOAD", "reload", Vector2.ONE, Vector2(-428, -135), Vector2(103, 68))
+	add_touch_button(mobile, "SHOOT", "shutter", Vector2.ONE, Vector2(-312, -135), Vector2(103, 68), true)
+	drive_button = add_touch_button(mobile, "SEMI", "drive", Vector2.ONE, Vector2(-312, -205), Vector2(103, 54))
 	set_sticks(false)
 	hud.hide()
 
 
-func show_gameplay(mobile: bool, android: bool, show_fps: bool) -> void:
+func add_touch_button(parent: Control, words: String, action: String, anchor: Vector2, offset: Vector2, bounds: Vector2, primary := false) -> Button:
+	var widget := TOUCH_ACTION.new() as Button
+	widget.text = words
+	widget.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	style_button(widget, primary)
+	place(parent, widget, anchor, offset, bounds)
+	if action == "shutter":
+		widget.button_down.connect(func() -> void: command.emit("shutter_down"))
+		widget.button_up.connect(func() -> void: command.emit("shutter_up"))
+	else:
+		widget.pressed.connect(func() -> void: command.emit(action))
+	touch_buttons.append(widget)
+	return widget
+
+
+func show_gameplay(mobile: bool, show_fps: bool) -> void:
 	remove_menu()
 	hud.show()
 	set_sticks(mobile)
-	reticle.visible = not mobile
 	fps.visible = show_fps
-	if mobile:
-		content.text = "VOL +  LIGHT   /   VOL −  CHECK" if android else ""
-	else:
-		content.text = "F / CLICK  LIGHT    ·    RIGHT CLICK  FOCUS    ·    R  CHECK    ·    ESC  PAUSE"
+	content.text = "" if mobile else "CLICK  SHOOT    ·    RIGHT CLICK  AIM    ·    R  RELOAD    ·    B  DRIVE"
 
 
-func update_gameplay(heading: float, light_on: bool, focus: bool, diagnostic: bool) -> void:
+func update_gameplay(heading: float, equipment: Node3D, diagnostic: bool) -> void:
 	var bearing := posmod(roundi(-rad_to_deg(heading)), 360)
 	var directions := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 	compass.text = "%s   ·   %03d°" % [directions[roundi(bearing / 45.0) % 8], bearing]
-	item_status.text = "FLASHLIGHT  /  " + ("FOCUSED" if focus else "ON") if light_on else "FLASHLIGHT  /  OFF"
+	var mode := "AUTO" if equipment.automatic else "SEMI"
+	drive_button.text = mode
+	item_status.text = "SD  %02d / 30   ·   %s" % [equipment.remaining, mode]
+	item_status.add_theme_color_override("font_color", AMBER if equipment.remaining == 0 else INK)
+	if equipment.reloading:
+		item_status.text = "REPLACING SD CARD"
+	elif equipment.notice_time > 0.0:
+		item_status.text = equipment.notice
+	elif equipment.remaining == 0:
+		item_status.text = "SD CARD FULL  /  RELOAD"
+	reticle.refresh(equipment.aiming)
+	focus_status.visible = equipment.aiming
+	focus_status.text = "AF-C  /  TRACKING" if equipment.focus_locked else "AF-C  /  SEARCHING"
+	focus_status.add_theme_color_override("font_color", Color("#99e7c2") if equipment.focus_locked else MUTED)
 	if diagnostic:
 		fps.text = "%d FPS" % Engine.get_frames_per_second()
+
+
+func show_photo(image: Image, index: int, total: int) -> void:
+	if not is_instance_valid(photo_view):
+		return
+	photo_view.texture = ImageTexture.create_from_image(image) if image != null and not image.is_empty() else null
+	photo_status.text = "Exposure %d of %d" % [index + 1, total] if photo_view.texture else "No exposures saved"
 
 
 func set_countdown(seconds: int) -> void:
@@ -238,6 +301,8 @@ func set_sticks(active: bool) -> void:
 	hud.get_node("MobileControls").visible = active
 	move_stick.set_enabled(active)
 	look_stick.set_enabled(active)
+	for widget in touch_buttons:
+		widget.set_active(active)
 
 
 func set_safe_area(start: Vector2, end: Vector2) -> void:
@@ -276,6 +341,8 @@ func remove_menu() -> void:
 		menu.hide()
 		menu.queue_free()
 	menu = null
+	photo_view = null
+	photo_status = null
 	count = null
 	focused = null
 

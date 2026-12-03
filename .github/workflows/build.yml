@@ -86,8 +86,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Godot and the Android Gradle template
-        run: tools/get_godot.sh android_source.zip
+      - name: Install Godot and Android export templates
+        run: tools/get_godot.sh android_debug.apk android_release.apk
       - name: Set up the Android SDK
         run: |
           export ANDROID_HOME="$RUNNER_TEMP/gremlin-android-sdk"
@@ -103,7 +103,7 @@ jobs:
           set +o pipefail
           yes | "$sdkmanager" --licenses > /dev/null
           set -o pipefail
-          "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.1.0" "ndk;29.0.14206865"
+          "$sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.1.0"
           mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.6.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
@@ -112,7 +112,6 @@ jobs:
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           SETTINGS
-          python3 tools/install_android_template.py "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip"
       - name: Build and verify the Android APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -135,7 +134,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: GremlinSlayer-Android
-          path: dist/android/
+          path: |
+            dist/android/GremlinSlayer.apk
+            dist/android/Godot-LICENSE.txt
+            dist/android/OFL.txt
           if-no-files-found: error
 
   pages:

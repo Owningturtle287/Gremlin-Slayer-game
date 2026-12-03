@@ -1,0 +1,290 @@
+"""Author the original Relay Optics camera model.
+
+Run with Blender 4.3+:
+blender --background --factory-startup --python tools/make_camera_model.py
+"""
+from collections import defaultdict
+from math import cos, pi, sin
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+OUT = Path(__file__).resolve().parents[1] / "art/equipment"
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete(use_global=False)
+
+
+def world(vector):
+    """Convert +Y-up game coordinates to Blender coordinates."""
+    x, y, z = vector
+    return (x, -z, y)
+
+
+def finish(name, rgb, metal=0.0, roughness=0.5):
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    shader = material.node_tree.nodes.get("Principled BSDF")
+    shader.inputs["Base Color"].default_value = (*rgb, 1)
+    shader.inputs["Metallic"].default_value = metal
+    shader.inputs["Roughness"].default_value = roughness
+    return material
+
+
+shell = finish("Magnesium · graphite", (.073, .084, .094), .28, .41)
+frame = finish("Anodized cage", (.048, .061, .064), .53, .43)
+edge = finish("Milled edges", (.19, .22, .23), .76, .34)
+rubber = finish("Molded black rubber", (.031, .037, .041), .01, .78)
+rubber_edge = finish("Knurled rubber", (.045, .052, .054), .05, .67)
+polymer = finish("Fiber composite", (.068, .078, .075), .13, .59)
+black = finish("Seals and recesses", (.014, .021, .024), .12, .57)
+warm = finish("Copper witness marks", (.39, .163, .061), .55, .37)
+gold = finish("SD contacts", (.61, .34, .105), .72, .31)
+glass = finish("Coated optical glass", (.041, .078, .103), .59, .14)
+optics_inner = finish("Secondary lens coating", (.068, .032, .091), .63, .17)
+diffuser = finish("Flash diffuser", (.73, .82, .84), .08, .33)
+blue = finish("Blue SD shell", (.026, .181, .49), .24, .39)
+blue_edge = finish("SD injection mold edge", (.045, .264, .67), .23, .37)
+print_light = finish("Screen printing", (.65, .69, .64), .19, .5)
+
+pieces = defaultdict(list)
+group = "CameraBody"
+
+
+def put(obj, material):
+    obj.data.materials.append(material)
+    pieces[group].append(obj)
+    return obj
+
+
+def activate(obj):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def bevel(obj, radius, smooth=False):
+    if radius:
+        modifier = obj.modifiers.new("Machined bevel", "BEVEL")
+        modifier.width = radius
+        modifier.segments = 3
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+    if smooth or radius:
+        for face in obj.data.polygons:
+            face.use_smooth = True
+        modifier = obj.modifiers.new("Face normals", "WEIGHTED_NORMAL")
+        modifier.keep_sharp = True
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+
+
+def block(pos, dimensions, material, radius=.003, rotation=None):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=world(pos))
+    obj = bpy.context.object
+    obj.dimensions = world((dimensions[0], dimensions[1], -dimensions[2]))
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    bevel(obj, radius)
+    if rotation:
+        axis, angle = rotation
+        obj.rotation_mode = "AXIS_ANGLE"
+        obj.rotation_axis_angle = (angle, *world(axis))
+    return put(obj, material)
+
+
+def barrel(pos, radius, depth, material, axis=(0, 0, 1), segments=40, lip=.0012):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=segments, radius=radius, depth=depth, location=world(pos))
+    obj = bpy.context.object
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = Vector(world(axis)).to_track_quat("Z", "Y")
+    bevel(obj, lip, True)
+    return put(obj, material)
+
+
+def brace(start, end, width, depth, material):
+    first, last = Vector(world(start)), Vector(world(end))
+    center = (first + last) * .5
+    # block() takes game coordinates and a local +Y length.
+    x, y, z = center
+    obj = block((x, z, -y), (width, (last - first).length, depth), material, .006)
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = (last - first).to_track_quat("Z", "Y")
+    return obj
+
+
+def screw(pos, axis=(0, 0, 1), radius=.006):
+    barrel(pos, radius * 1.22, .003, black, axis, 16, .0005)
+    face = tuple(p + a * .002 for p, a in zip(pos, axis))
+    barrel(face, radius, .0027, edge, axis, 24, .00055)
+    face = tuple(p + a * .0016 for p, a in zip(face, axis))
+    barrel(face, radius * .45, .00065, black, axis, 6, 0)
+
+
+# Cast shell, separate control surfaces, screen frame and grip.
+block((-.011, -.003, -.004), (.336, .218, .176), shell, .024)
+block((.151, -.014, -.015), (.107, .206, .207), rubber, .033)
+block((-.011, -.100, -.002), (.326, .025, .172), frame, .011)
+block((-.019, .095, .001), (.286, .036, .159), frame, .011)
+block((-.036, -.002, .087), (.247, .164, .017), black, .011)
+block((-.036, -.002, .096), (.235, .152, .008), edge, .006)
+block((-.036, -.002, .101), (.228, .145, .009), black, .005)
+block((.151, .043, .085), (.063, .089, .018), rubber_edge, .009)
+for index in range(7):
+    block((.162, .067 - index * .0065, .096), (.038, .0023, .0025), rubber, .001)
+
+# Rear D-pad, menu buttons, live view toggle, a locator for the access LED.
+barrel((.111, -.019, .095), .026, .009, black)
+barrel((.111, -.019, .101), .022, .007, shell)
+barrel((.111, -.019, .106), .009, .003, edge, segments=28)
+for index in range(4):
+    angle = index * pi / 2
+    block((.111 + .015 * cos(angle), -.019 + .015 * sin(angle), .105),
+          (.0031, .0031, .0019), print_light, .00055)
+for x, y in [(0.094, .063), (0.094, .042), (0.111, -.064), (.154, -.057), (-.167, .052), (-.167, .025)]:
+    barrel((x, y, .088), .0073, .007, black, segments=20)
+    barrel((x, y, .093), .0053, .005, rubber_edge, segments=20)
+for x in [-.153, .147]:
+    screw((x, -.090, .085), radius=.004)
+for y in [-.063, .009]:
+    screw((.201, y, -.041), axis=(1, 0, 0), radius=.0044)
+
+# Raised viewfinder, accessory shoe, flash support and frosted flash head.
+block((-.013, .109, .050), (.091, .073, .097), shell, .016)
+block((-.013, .120, .101), (.075, .048, .018), rubber, .01)
+block((-.013, .120, .112), (.042, .025, .006), optics_inner, .006)
+block((-.014, .146, .012), (.062, .008, .057), edge, .003)
+block((-.014, .151, .013), (.047, .007, .045), black, .002)
+for side in [-1, 1]:
+    block((-.014 + side * .029, .188, .011), (.014, .098, .027), frame, .006,
+          rotation=((1, 0, 0), .25))
+    screw((-.014 + side * .038, .174, .006), (side, 0, 0), .0045)
+block((-.014, .245, -.025), (.116, .057, .062), shell, .009)
+block((-.014, .245, -.055), (.103, .043, .009), black, .004)
+block((-.014, .245, .007), (.091, .033, .006), frame, .004)
+for index in range(4):
+    block((-.045 + index * .021, .244, .011), (.013, .003, .002), rubber_edge, .001)
+group = "FlashEmitter"
+block((-.014, .245, -.061), (.094, .036, .006), diffuser, .003)
+for index in range(10):
+    block((-.056 + index * .0093, .245, -.064), (.0015, .032, .0017), print_light, .0005)
+group = "CameraBody"
+
+# Machined focus and zoom barrels. Ribbed grips are geometry in silhouette.
+lens_x = -.018
+for z, radius, width, material in [
+    (-.102, .116, .035, edge), (-.130, .109, .041, shell), (-.161, .112, .024, black),
+    (-.207, .112, .074, rubber), (-.251, .100, .025, shell), (-.281, .100, .034, rubber),
+    (-.303, .105, .007, warm), (-.325, .107, .041, shell), (-.348, .113, .014, black),
+    (-.357, .107, .009, frame), (-.361, .092, .006, black), (-.364, .081, .003, optics_inner),
+    (-.366, .071, .003, glass)
+]:
+    barrel((lens_x, .002, z), radius, width, material, segments=56)
+for z, radius, width, count in [(-.207, .110, .068, 48), (-.281, .099, .031, 42)]:
+    for index in range(count):
+        angle = index * 2 * pi / count
+        block((lens_x + cos(angle) * radius, .002 + sin(angle) * radius, z),
+              (.005, .005, width), rubber_edge, .0009, rotation=((0, 0, 1), angle))
+for angle in [0, pi * .5, pi, pi * 1.5]:
+    block((lens_x + .103 * cos(angle), .002 + .103 * sin(angle), -.263),
+          (.004, .004, .011), print_light, .001, rotation=((0, 0, 1), angle))
+screw((.129, .049, -.106), axis=(0, 0, -1), radius=.004)
+
+# Drive dial, hot shoe fasteners and shutter release on the hand grip.
+group = "DriveDial"
+barrel((-.115, .120, .010), .032, .017, edge, (0, 1, 0), 36)
+barrel((-.115, .132, .010), .034, .017, rubber, (0, 1, 0), 36)
+for index in range(24):
+    angle = index * 2 * pi / 24
+    block((-.115 + .033 * cos(angle), .132, .010 + .033 * sin(angle)),
+          (.0048, .012, .0048), rubber_edge, .0008, rotation=((0, 1, 0), -angle))
+block((-.118, .142, .030), (.005, .002, .008), warm, .0005)
+group = "CameraBody"
+barrel((.129, .111, -.014), .024, .017, shell, (0, 1, 0), 28)
+barrel((.129, .120, -.014), .013, .008, edge, (0, 1, 0), 28)
+barrel((.140, .103, .044), .011, .011, rubber_edge, (0, 1, 0), 24)
+block((.018, .110, .044), (.047, .008, .032), black, .004)
+
+# Lower composite camera cage and a sculpted shoulder brace.
+block((.002, -.140, -.034), (.342, .041, .298), frame, .007)
+block((.002, -.117, -.018), (.266, .030, .204), edge, .005)
+block((.007, -.167, -.023), (.218, .029, .242), black, .005)
+for z in [-.154, -.109, -.065, -.022, .022, .066]:
+    for side in [-1, 1]:
+        block((side * .148, -.133, z), (.040, .043, .017), edge, .0020)
+        block((side * .173, -.144, z + .0087), (.0045, .027, .018), black, .0012)
+block((.018, -.185, .185), (.090, .065, .392), polymer, .018)
+block((.018, -.166, .244), (.103, .028, .278), rubber, .010)
+brace((.016, -.225, .078), (.016, -.321, .315), .070, .030, frame)
+brace((.016, -.317, .309), (.016, -.314, .401), .074, .040, polymer)
+brace((.016, -.174, .353), (.016, -.313, .401), .088, .037, polymer)
+block((.015, -.257, .405), (.117, .170, .038), rubber, .016)
+block((.015, -.258, .422), (.108, .157, .011), rubber_edge, .010)
+for index in range(8):
+    block((.017, -.194 - index * .017, .428), (.084, .005, .003), black, .0014)
+for z in [.122, .191, .260, .328]:
+    screw((.064, -.184, z), (1, 0, 0), .005)
+block((.101, -.227, .040), (.092, .129, .077), polymer, .014, rotation=((1, 0, 0), -.25))
+for index in range(5):
+    block((.105, -.186 - index * .015, .005), (.068, .005, .018), rubber_edge, .002)
+block((-.039, -.176, -.147), (.152, .049, .099), rubber_edge, .012)
+for index in range(5):
+    block((-.039, -.202, -.183 + index * .016), (.131, .006, .006), black, .002)
+
+# Card compartment. The hinge and card are separate animated nodes.
+block((.192, -.035, .025), (.017, .111, .089), black, .008)
+block((.202, -.037, .032), (.008, .059, .013), edge, .003)
+block((.207, -.037, .032), (.004, .049, .008), black, .001)
+barrel((.209, -.029, .076), .0042, .088, edge, (0, 1, 0), 16)
+group = "CardDoor"
+block((.213, -.030, .037), (.014, .100, .075), shell, .007)
+block((.221, -.018, .043), (.005, .056, .045), rubber, .005)
+for n in range(5):
+    block((.224, -.019 + n * .006, .036), (.003, .0025, .028), rubber_edge, .001)
+group = "BlueCard"
+# This fictional card is blue with a clipped corner and exposed contacts.
+points = [(-.042, -.023), (.042, -.023), (.042, .013), (.030, .025), (-.042, .025)]
+vertices = [world((x, y, z)) for z in [-.004, .004] for x, y in points]
+faces = [(4, 3, 2, 1, 0), (5, 6, 7, 8, 9)]
+for i in range(5):
+    j = (i + 1) % 5
+    faces.append((i, j, j + 5, i + 5))
+mesh = bpy.data.meshes.new("Clipped card silhouette")
+mesh.from_pydata(vertices, [], faces)
+card = bpy.data.objects.new("Card shell", mesh)
+bpy.context.collection.objects.link(card)
+activate(card)
+bevel(card, .0012)
+put(card, blue)
+block((-.004, .002, .0045), (.052, .031, .0015), blue_edge, .0016)
+block((-.018, -.013, .0057), (.022, .003, .0008), print_light, .0003)
+block((-.034, .024, .0), (.012, .003, .004), black, .0006)
+for index in range(7):
+    block((.033, -.016 + .0054 * index, -.0043), (.013, .0036, .0012), gold, .0004)
+
+pivots = {
+    "CameraBody": (0, 0, 0),
+    "CardDoor": (.209, -.029, .076),
+    "BlueCard": (0, 0, 0),
+    "DriveDial": (-.115, .120, .010),
+    "FlashEmitter": (0, 0, 0),
+}
+for name, objects in pieces.items():
+    parent = bpy.data.objects.new(name, None)
+    bpy.context.collection.objects.link(parent)
+    parent.location = world(pivots[name])
+    bpy.context.view_layer.update()
+    by_material = defaultdict(list)
+    for obj in objects:
+        by_material[obj.data.materials[0].name].append(obj)
+    for material, objects_by_material in by_material.items():
+        activate(objects_by_material[0])
+        for obj in objects_by_material[1:]:
+            obj.select_set(True)
+        if len(objects_by_material) > 1:
+            bpy.ops.object.join()
+        obj = bpy.context.object
+        obj.name = f"{name} · {material}"
+        obj.parent = parent
+        obj.matrix_parent_inverse = parent.matrix_world.inverted()
+
+OUT.mkdir(parents=True, exist_ok=True)
+bpy.ops.export_scene.gltf(filepath=str(OUT / "relay_camera.glb"), export_format="GLB",
+                          export_texcoords=False, export_tangents=False, export_animations=False)

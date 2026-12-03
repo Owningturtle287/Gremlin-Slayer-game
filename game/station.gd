@@ -1,5 +1,6 @@
 extends Node3D
 
+const FOCUS_TARGET = preload("res://game/focus_target.gd")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const CONCRETE = preload("res://art/concrete.webp")
 const NORMAL = preload("res://art/concrete_normal.webp")
@@ -17,6 +18,7 @@ var ochre: StandardMaterial3D
 var red: StandardMaterial3D
 var blue: StandardMaterial3D
 var amber: StandardMaterial3D
+var geometry_parent: Node3D
 var fixtures: Array[OmniLight3D] = []
 var environment: Environment
 var elapsed := 0.0
@@ -38,6 +40,7 @@ func _ready() -> void:
 	make_environment()
 	build_corridor()
 	build_crossroads()
+	build_inspection_carriage()
 
 
 func _process(delta: float) -> void:
@@ -140,6 +143,30 @@ func build_crossroads() -> void:
 	world_sign(Vector3(5.38, 2.5, -20.7), 0.0, "EAST WING", 82)
 	world_sign(Vector3(-5.38, 2.5, -20.7), 0.0, "WEST WING", 82)
 	world_sign(Vector3(2.12, 2.65, -13.14), 0.0, "07", 140)
+
+
+func build_inspection_carriage() -> void:
+	var carriage := FOCUS_TARGET.new() as Node3D
+	carriage.position = Vector3(0.56, 0.0, -17.0)
+	add_child(carriage)
+	var focal_point := Marker3D.new()
+	focal_point.position = Vector3(0.0, 0.73, 0.03)
+	carriage.add_child(focal_point)
+	focal_point.add_to_group("photo_focus_targets")
+	geometry_parent = carriage
+	box(Vector3(0, 0.19, 0), Vector3(0.54, 0.18, 0.72), black)
+	box(Vector3(0, 0.28, 0), Vector3(0.62, 0.065, 0.76), ochre)
+	box(Vector3(0, 0.58, 0.03), Vector3(0.49, 0.55, 0.54), steel)
+	box(Vector3(0, 0.69, 0.311), Vector3(0.38, 0.24, 0.035), black)
+	box(Vector3(0, 0.718, 0.334), Vector3(0.11, 0.084, 0.016), blue)
+	box(Vector3(0, 0.64, 0.333), Vector3(0.23, 0.014, 0.015), amber)
+	box(Vector3(0, 0.86, -0.078), Vector3(0.53, 0.075, 0.38), black)
+	box(Vector3(0, 0.91, -0.076), Vector3(0.27, 0.038, 0.075), amber)
+	for side in [-1.0, 1.0]:
+		box(Vector3(side * 0.191, 0.43, 0.319), Vector3(0.045, 0.10, 0.015), ochre)
+		for end in [-1.0, 1.0]:
+			pipe(Vector3(side * 0.21, 0.115, end * 0.24), Vector3(side * 0.31, 0.115, end * 0.24), 0.113, black)
+	geometry_parent = null
 
 
 func wall_run(x: float, start: float, end: float, side: float) -> void:
@@ -255,7 +282,7 @@ func box(pos: Vector3, size: Vector3, material: Material, solid := false, yaw :=
 	object.material_override = material
 	object.position = pos
 	object.rotation.y = yaw
-	add_child(object)
+	(geometry_parent if geometry_parent else self).add_child(object)
 	if solid:
 		var body := StaticBody3D.new()
 		var hitbox := CollisionShape3D.new()
@@ -280,7 +307,7 @@ func pipe(start: Vector3, end: Vector3, radius: float, material: Material) -> vo
 	object.mesh = meshes[key]
 	object.material_override = material
 	object.position = start.lerp(end, 0.5)
-	add_child(object)
+	(geometry_parent if geometry_parent else self).add_child(object)
 	object.quaternion = Quaternion(Vector3.UP, (end - start).normalized())
 
 

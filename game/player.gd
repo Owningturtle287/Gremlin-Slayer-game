@@ -2,12 +2,12 @@ extends CharacterBody3D
 
 signal step(sprinting: bool)
 
-const LIGHT = preload("res://game/flashlight.gd")
+const CAMERA_RIG = preload("res://game/camera_rig.gd")
 const STANDING := 1.64
 const CROUCHED := 1.10
 
 var camera: Camera3D
-var flashlight: Node3D
+var equipment: Node3D
 var head: Node3D
 var collider: CollisionShape3D
 var controls_active := false
@@ -53,8 +53,8 @@ func _ready() -> void:
 	camera.far = 44.0
 	camera.fov = 64.0
 	head.add_child(camera)
-	flashlight = LIGHT.new()
-	camera.add_child(flashlight)
+	equipment = CAMERA_RIG.new()
+	camera.add_child(equipment)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -67,6 +67,8 @@ func _process(delta: float) -> void:
 		return
 	var look := look_stick * (delta * 2.36 * sensitivity) if mobile_mode else mouse_motion * (0.00185 * sensitivity)
 	mouse_motion = Vector2.ZERO
+	if equipment.aiming:
+		look *= 0.68
 	heading = wrapf(heading - look.x, -PI, PI)
 	pitch = clampf(pitch - look.y, -1.44, 1.44)
 	head.rotation.y = heading
@@ -81,8 +83,9 @@ func _process(delta: float) -> void:
 	eye_height = lerpf(eye_height, eye, 1.0 - exp(-12.0 * delta))
 	head.global_position = get_global_transform_interpolated().origin + Vector3.UP * eye_height
 	camera.rotation.z = lerpf(camera.rotation.z, (cos(gait * 0.5) * 0.012 * ground_weight + look.x * 0.29) * motion, 1.0 - exp(-12.0 * delta))
-	camera.fov = lerpf(camera.fov, 69.0 if sprinting else 64.0, 1.0 - exp(-6.0 * delta))
-	flashlight.update_pose(delta, ground_weight, look * 4.8, crouched)
+	var fov := 69.0 if sprinting else 64.0
+	camera.fov = lerpf(camera.fov, 52.0 if equipment.aiming else fov, 1.0 - exp(-9.0 * delta))
+	equipment.update_pose(delta, ground_weight, look * 4.8, camera)
 
 
 func _physics_process(delta: float) -> void:
@@ -110,6 +113,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y = 4.65
 	var before := global_position
 	move_and_slide()
+	equipment.update_focus(delta, camera, get_rid())
 	if is_on_floor():
 		if floor_was_live and air_time > 0.15:
 			landing = minf(air_time * 0.14, 0.078)
@@ -125,6 +129,7 @@ func _physics_process(delta: float) -> void:
 
 func set_active(active: bool) -> void:
 	controls_active = active
+	equipment.set_live(active)
 	mouse_motion = Vector2.ZERO
 	move_stick = Vector2.ZERO
 	look_stick = Vector2.ZERO

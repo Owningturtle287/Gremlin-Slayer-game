@@ -46,6 +46,7 @@ func _ready() -> void:
 	station = STATION.new()
 	add_child(station)
 	preview = Camera3D.new()
+	preview.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	preview.fov = 59.0
 	preview.far = 44.0
 	add_child(preview)

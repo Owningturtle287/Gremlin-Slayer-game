@@ -19,6 +19,7 @@ var sensitivity := 1.0
 var motion := 1.0
 var heading := 0.0
 var pitch := 0.0
+var eye_height := STANDING
 var gait := 0.0
 var step_distance := 0.0
 var crouched := false
@@ -43,8 +44,10 @@ func _ready() -> void:
 	shape_query.shape = standing_shape
 	shape_query.exclude = [get_rid()]
 	head = Node3D.new()
-	head.position.y = STANDING
+	head.top_level = true
+	head.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(head)
+	head.global_position = global_position + Vector3.UP * STANDING
 	camera = Camera3D.new()
 	camera.near = 0.035
 	camera.far = 44.0
@@ -75,7 +78,8 @@ func _process(delta: float) -> void:
 	landing = lerpf(landing, 0.0, 1.0 - exp(-13.0 * delta))
 	var eye := CROUCHED if crouched else STANDING
 	eye += (sin(gait) * 0.024 * ground_weight - landing) * motion
-	head.position.y = lerpf(head.position.y, eye, 1.0 - exp(-12.0 * delta))
+	eye_height = lerpf(eye_height, eye, 1.0 - exp(-12.0 * delta))
+	head.global_position = get_global_transform_interpolated().origin + Vector3.UP * eye_height
 	camera.rotation.z = lerpf(camera.rotation.z, (cos(gait * 0.5) * 0.012 * ground_weight + look.x * 0.29) * motion, 1.0 - exp(-12.0 * delta))
 	camera.fov = lerpf(camera.fov, 69.0 if sprinting else 64.0, 1.0 - exp(-6.0 * delta))
 	flashlight.update_pose(delta, ground_weight, look * 4.8, crouched)

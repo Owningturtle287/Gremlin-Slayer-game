@@ -2,7 +2,7 @@ extends Node
 
 const STATION = preload("res://game/station.gd")
 const PLAYER = preload("res://game/player.gd")
-const GREMLIN = preload("res://game/gremlin.gd")
+const SURVIVAL = preload("res://game/survival.gd")
 const INTERFACE = preload("res://game/interface.gd")
 const STATION_AUDIO = preload("res://game/station_audio.gd")
 const DEPLOY_SECONDS := 10.0
@@ -11,13 +11,14 @@ const PREFERENCES := "user://gremlin-slayer.cfg"
 
 var station: Node3D
 var player: CharacterBody3D
-var gremlins: Array[GREMLIN] = []
+var round_state: SURVIVAL
 var preview: Camera3D
 var interface: CanvasLayer
 var audio: Node
 var screen := "main"
 var platform := ""
 var settings_return := "main"
+var gallery_return := "pause"
 var countdown_end := 0
 var preview_time := 0.0
 var is_web := false
@@ -25,6 +26,7 @@ var native_mobile := false
 var rotated := false
 var exposures: PackedStringArray
 var photo_index := 0
+var photo_writer := Thread.new()
 var prefs := {
 	"resolution": 1,
 	"window": 0,
@@ -33,7 +35,7 @@ var prefs := {
 	"volume": 0.8,
 	"motion": 1,
 	"fps": 0,
-	"flash": 1,
+	"flash": 0,
 }
 
 
@@ -67,6 +69,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if photo_writer.is_started() and not photo_writer.is_alive():
+		finish_write()
 	if screen == "countdown":
 		var remaining := float(countdown_end - Time.get_ticks_msec()) / 1000.0
 		interface.set_countdown(ceili(maxf(0.0, remaining)))
@@ -77,6 +81,7 @@ func _process(delta: float) -> void:
 		player.move_stick = interface.move_stick.value
 		player.look_stick = interface.look_stick.value
 		interface.update_gameplay(player.heading, player.equipment, prefs.fps == 1)
+		interface.update_survival(round_state.health, round_state.kills)
 	if preview.current:
 		preview_time += delta
 		var offset := sin(preview_time * 0.19) * 0.09
@@ -90,7 +95,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			"game": change_screen("pause")
 			"pause": resume()
 			"settings": change_screen(settings_return)
-			"gallery": change_screen("pause")
+			"gallery": change_screen(gallery_return)
 			"countdown": change_screen("lobby")
 			"lobby": change_screen("platform")
 			"platform": change_screen("main")
@@ -134,6 +139,9 @@ func handle_command(action: String) -> void:
 			change_screen("countdown")
 		"resume":
 			resume()
+		"retry":
+			clear_session()
+			deploy()
 		"shutter_down", "shutter_up", "reload", "drive", "aim_toggle":
 			if screen == "game" and is_instance_valid(player):
 				match action:
@@ -142,7 +150,11 @@ func handle_command(action: String) -> void:
 					"reload": player.equipment.start_reload()
 					"drive": player.equipment.toggle_drive()
 					"aim_toggle": player.equipment.set_aim(not player.equipment.aim_requested)
+		"close_gallery":
+			change_screen(gallery_return)
 		"gallery":
+			gallery_return = screen
+			finish_write()
 			exposures = DirAccess.get_files_at(GALLERY_DIRECTORY) if DirAccess.dir_exists_absolute(GALLERY_DIRECTORY) else PackedStringArray()
 			photo_index = maxi(0, exposures.size() - 1)
 			change_screen("gallery")
@@ -155,21 +167,25 @@ func handle_command(action: String) -> void:
 			change_screen(action)
 
 
+func clear_session() -> void:
+	if is_instance_valid(round_state):
+		remove_child(round_state)
+		round_state.queue_free()
+		round_state = null
+	if is_instance_valid(player):
+		remove_child(player)
+		player.queue_free()
+		player = null
+
+
 func change_screen(next: String) -> void:
 	screen = next
-	for gremlin in gremlins:
-		gremlin.set_active(false)
+	if is_instance_valid(round_state):
+		round_state.set_active(false)
 	if is_instance_valid(player):
 		player.set_active(false)
-		if screen == "main":
-			remove_child(player)
-			player.queue_free()
-			player = null
 	if screen == "main":
-		for gremlin in gremlins:
-			remove_child(gremlin)
-			gremlin.queue_free()
-		gremlins.clear()
+		clear_session()
 	Input.emulate_mouse_from_touch = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not is_instance_valid(player):
@@ -177,6 +193,9 @@ func change_screen(next: String) -> void:
 	if screen != "countdown":
 		interface.set_fade(0.0)
 	interface.show_menu(screen, platform, prefs, native_mobile, is_web)
+	if screen in ["victory", "defeat"]:
+		interface.result.text = "%d / %d GREMLINS    ·    %d EXPOSURES" % [
+			round_state.kills, SURVIVAL.GOAL, player.equipment.exposures_taken]
 
 
 func deploy() -> void:
@@ -188,15 +207,13 @@ func deploy() -> void:
 	player.equipment.mobile = player.mobile_mode or native_mobile
 	player.equipment.sound.connect(audio.play_cue)
 	player.equipment.photograph.connect(save_photo, CONNECT_DEFERRED)
-	spawn_gremlin("CorridorGremlin", PackedVector3Array([
-		Vector3(-0.94, 0, -0.70), Vector3(-1.69, 0, -1.27), Vector3(-1.40, 0, -3.44),
-		Vector3(0.46, 0, -4.30), Vector3(0.76, 0, -2.57), Vector3(-0.52, 0, -1.89)
-	]), 7102, 1.0, 1.35)
-	spawn_gremlin("RelayGremlin", PackedVector3Array([
-		Vector3(1.47, 0, -10.09), Vector3(0.88, 0, -12.12), Vector3(2.94, 0, -14.06),
-		Vector3(3.52, 0, -16.88), Vector3(1.23, 0, -18.08), Vector3(-1.47, 0, -14.71),
-		Vector3(-0.95, 0, -11.60)
-	]), 7811, 1.09, 4.75)
+	round_state = SURVIVAL.new()
+	add_child(round_state)
+	round_state.begin(player, station, prefs.volume)
+	round_state.finished.connect(finish_round)
+	round_state.hurt.connect(on_hurt)
+	round_state.eliminated.connect(interface.confirm_kill)
+	interface.reset_survival()
 	apply_preferences()
 	player.camera.make_current()
 	if is_web and platform == "desktop":
@@ -206,23 +223,23 @@ func deploy() -> void:
 		interface.fade_in()
 
 
-func spawn_gremlin(creature_name: String, route: PackedVector3Array, variation: int, size: float, first_call: float) -> void:
-	var creature := GREMLIN.new()
-	creature.name = creature_name
-	creature.observer = player
-	creature.configure(route, variation, size, first_call)
-	add_child(creature)
-	gremlins.append(creature)
+func finish_round(won: bool) -> void:
+	change_screen("victory" if won else "defeat")
+
+
+func on_hurt(side: float) -> void:
+	interface.show_hit(side)
+	player.flinch = side * 0.08
+	audio.play_cue("hurt")
 
 
 func resume() -> void:
-	if not is_instance_valid(player) or rotated:
+	if not is_instance_valid(player) or rotated or round_state.over:
 		return
 	screen = "game"
 	player.camera.make_current()
 	player.set_active(true)
-	for gremlin in gremlins:
-		gremlin.set_active(true)
+	round_state.set_active(true)
 	if platform == "desktop":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Input.emulate_mouse_from_touch = platform != "mobile"
@@ -246,7 +263,25 @@ func check_orientation() -> void:
 	interface.set_portrait(rotated)
 
 
+func _exit_tree() -> void:
+	finish_write()
+
+
+func finish_write() -> void:
+	if photo_writer.is_started():
+		var result: int = photo_writer.wait_to_finish()
+		if result != OK and is_instance_valid(player):
+			player.equipment.show_notice("PHOTO COULD NOT BE SAVED")
+
+
+static func write_jpeg(exposure: Image, path: String) -> int:
+	return exposure.save_jpg(path, 0.92)
+
+
 func save_photo(exposure: Image) -> void:
+	# One outstanding image bounds memory and keeps gallery ordering stable.
+	# The single-threaded web export uses the synchronous fallback.
+	finish_write()
 	var folder_result := DirAccess.make_dir_recursive_absolute(GALLERY_DIRECTORY)
 	if folder_result != OK:
 		if is_instance_valid(player):
@@ -257,7 +292,9 @@ func save_photo(exposure: Image) -> void:
 	while FileAccess.file_exists(path):
 		stamp += 1
 		path = GALLERY_DIRECTORY.path_join("exposure_%013d.jpg" % stamp)
-	if exposure.save_jpg(path, 0.92) != OK and is_instance_valid(player):
+	if not is_web and photo_writer.start(write_jpeg.bind(exposure, path)) == OK:
+		return
+	if write_jpeg(exposure, path) != OK and is_instance_valid(player):
 		player.equipment.show_notice("PHOTO COULD NOT BE SAVED")
 
 
@@ -277,7 +314,7 @@ func _notification(what: int) -> void:
 			"pause": resume()
 			"lobby", "countdown": change_screen("platform")
 			"settings": change_screen(settings_return)
-			"gallery": change_screen("pause")
+			"gallery": change_screen(gallery_return)
 			"platform": change_screen("main")
 
 
@@ -322,13 +359,16 @@ func apply_preferences() -> void:
 	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][prefs.quality]
 	get_viewport().positional_shadow_atlas_size = [512, 1024, 2048][prefs.quality]
 	audio.set_level(prefs.volume)
-	for gremlin in gremlins:
-		gremlin.set_volume(prefs.volume)
+	if is_instance_valid(round_state):
+		round_state.volume = prefs.volume
+		for gremlin in round_state.living:
+			gremlin.set_volume(prefs.volume)
 	if is_instance_valid(player):
 		player.sensitivity = prefs.sensitivity
 		player.motion = float(prefs.motion)
 		player.equipment.prop.motion = float(prefs.motion)
 		player.equipment.reduced_flash = prefs.flash == 0
+		player.equipment.quality = prefs.quality
 		player.equipment.dynamic_shadows = prefs.quality > 0 and RenderingServer.get_current_rendering_method() == "forward_plus"
 
 

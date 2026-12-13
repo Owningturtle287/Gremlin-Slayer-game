@@ -1,5 +1,7 @@
 extends Node3D
 
+const SD_FRONT = preload("res://art/equipment/sd_front.jpg")
+const FINISH = preload("res://game/camera_finish.gdshader")
 const CAMERA_MODEL = preload("res://art/equipment/relay_camera.glb")
 const RIGHT_HAND_MODEL = preload("res://art/equipment/hand.glb")
 const LEFT_HAND_MODEL = preload("res://art/equipment/hand_left.glb")
@@ -8,12 +10,13 @@ const LCD = preload("res://game/lcd.gdshader")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const HIP := Vector3(0.35, -0.218, -0.994)
 const AIM := Vector3(0.046, -0.052, -0.710)
-const RIGHT_GRIP := Vector3(0.156, -0.179, 0.144)
-const RIGHT_GRIP_ROTATION := Vector3(0.31, 0.62, -0.84)
+const RIGHT_GRIP := Vector3(0.203, -0.206, 0.155)
+const RIGHT_GRIP_ROTATION := Vector3(0.21, 0.78, -0.58)
 const SUPPORT := Vector3(-0.116, -0.205, 0.037)
 const SUPPORT_ROTATION := Vector3(-0.34, -0.26, 2.60)
 const CARD_SLOT := Vector3(-0.156, -0.036, 0.029)
 const CARD_RELEASE := Vector3(-0.318, -0.048, 0.076)
+const RELEASE_ROTATION := Vector3(-0.15, -0.60, 1.17)
 const DROP_PHASE := 0.365
 const GRIP := [0.72, 0.79, 0.84, 0.87, 0.57]
 const PINCH := [0.34, 0.65, 0.75, 0.83, 0.51]
@@ -39,6 +42,7 @@ const SUPPORT_KEYS := [
 	[0.929, Vector3(-0.181, -0.234, 0.123), Vector3(-0.37, -0.55, 2.04)],
 	[1.00, SUPPORT, SUPPORT_ROTATION]
 ]
+const REST_POSE := [Vector3.ZERO, Vector3.ZERO]
 const CAMERA_KEYS := [
 	[0.00, Vector3.ZERO, Vector3.ZERO],
 	[0.065, Vector3(-0.03, -0.03, -0.024), Vector3(-0.11, -0.10, -0.11)],
@@ -62,6 +66,9 @@ var card_door: Node3D
 var drive_dial: Node3D
 var focus_ring: Node3D
 var focus_rotation := 0.0
+var release_button: Node3D
+var shutter_age := 1.0
+var aim_lag := 0.0
 var meter: Label3D
 var lcd: ShaderMaterial
 var lcd_capacity: Label3D
@@ -87,6 +94,7 @@ var impulse_side := 1.0
 var shutter_press := 0.0
 var dial_angle := 0.0
 var motion := 1.0
+var last_curl := -1.0
 
 
 func _ready() -> void:
@@ -96,9 +104,11 @@ func _ready() -> void:
 	var model := CAMERA_MODEL.instantiate() as Node3D
 	frame.add_child(model)
 	set_view_layers(model)
+	finish_camera(model)
 	card = model.get_node("BlueCard")
 	card.hide()
 	card_door = model.get_node("CardDoor")
+	release_button = model.get_node("ShutterButton")
 	drive_dial = model.get_node("DriveDial")
 	focus_ring = model.get_node("FocusRing")
 	lens = marker(Vector3(-0.018, 0.002, -0.372))
@@ -119,6 +129,29 @@ func _ready() -> void:
 	add_fill(Vector3(-0.32, 0.05, -0.71), Color("#b0c9df"), 0.72)
 	add_fill(Vector3(0.43, -0.01, -0.32), Color("#e3ccd1"), 0.43)
 	add_fill(Vector3(0.05, -0.33, -0.25), Color("#d3d0c8"), 0.28)
+
+
+func finish_camera(model: Node3D) -> void:
+	var finishes := {}
+	for visual: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		var source := visual.mesh.surface_get_material(0) as StandardMaterial3D
+		var key := source.resource_name
+		if key == "SD fascia":
+			var label := StandardMaterial3D.new()
+			label.albedo_texture = SD_FRONT
+			label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			label.roughness = 0.47
+			visual.material_override = label
+		elif key in ["Magnesium · graphite", "Molded black rubber", "Knurled rubber", "Fiber composite", "Anodized cage"]:
+			if not finishes.has(key):
+				var coating := ShaderMaterial.new()
+				coating.shader = FINISH
+				coating.set_shader_parameter("base", source.albedo_color)
+				coating.set_shader_parameter("metal", source.metallic)
+				coating.set_shader_parameter("finish", source.roughness)
+				coating.set_shader_parameter("grain", 1.0 if "rubber" in key else 0.0)
+				finishes[key] = coating
+			visual.material_override = finishes[key]
 
 
 func marker(pos: Vector3) -> Marker3D:
@@ -179,7 +212,10 @@ func build_camera_display() -> void:
 	text_stamp(frame, "AF / C", Vector3(0.099, 0.079, 0.090), 38, 0.00023, Color("#a5b4b1"))
 	text_stamp(frame, "LV", Vector3(0.110, -0.074, 0.090), 42, 0.00025, Color("#adbfb8"))
 	text_stamp(frame, "OPTICAL", Vector3(-0.015, 0.247, 0.0115), 32, 0.00032, Color("#b1b3ad"))
-	text_stamp(card, "SD  30", Vector3(-0.007, 0.002, 0.006), 63, 0.00037, Color("#e1f2f8"))
+	text_stamp(frame, "OK", Vector3(0.111, -0.019, 0.108), 32, 0.00026, Color("#d2deda"))
+	text_stamp(frame, "ISO", Vector3(0.094, 0.042, 0.096), 28, 0.00022, Color("#d2deda"))
+	text_stamp(frame, "MENU", Vector3(-0.166, 0.065, 0.088), 28, 0.00022, Color("#d2deda"))
+	text_stamp(frame, "AE-L", Vector3(-0.166, 0.037, 0.088), 28, 0.00022, Color("#d2deda"))
 	meter = text_stamp(frame, "SEMI  /  30", Vector3(0.018, 0.115, 0.061), 56, 0.00042, Color("#aedccb"))
 	meter.rotation.x = -PI * 0.5
 
@@ -250,6 +286,8 @@ func add_fill(pos: Vector3, tint: Color, energy: float) -> void:
 	light.light_color = tint
 	light.light_energy = energy
 	light.light_cull_mask = 2
+	light.light_bake_mode = Light3D.BAKE_DISABLED
+	light.light_volumetric_fog_energy = 0.0
 	light.omni_range = 1.85
 	light.omni_attenuation = 1.1
 	add_child(light)
@@ -267,7 +305,8 @@ func set_view_layers(node: Node3D) -> void:
 
 
 func on_capture() -> void:
-	recoil_speed += 3.65
+	recoil_speed += lerpf(3.55, 2.42, aim_blend)
+	shutter_age = 0.0
 	impulse_side = -impulse_side
 	shutter_press = 1.0
 
@@ -283,21 +322,32 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	var damping := exp(-RETURN_RATE * delta)
 	recoil = (recoil + spring * delta) * damping
 	recoil_speed = (recoil_speed - RETURN_RATE * spring * delta) * damping
-	shutter_press = move_toward(shutter_press, 0.0, delta * 7.7)
+	var stroke := exp(-25.0 * shutter_age) * sin(69.0 * shutter_age)
+	shutter_press = 1.0 - smoothstep(0.023, 0.091, shutter_age)
+	release_button.position.y = 0.120 - 0.0036 * shutter_press
+	shutter_age += delta
+	aim_lag = lerpf(aim_lag, aim_blend, 1.0 - exp(-17.0 * delta))
 	dial_angle = lerpf(dial_angle, -0.81 if automatic else 0.0, 1.0 - exp(-14.0 * delta))
 	drive_dial.rotation.y = dial_angle
 	var sway := motion * lerpf(1.0, 0.29, aim_blend)
 	var step := Vector3(sin(gait) * 0.013, cos(gait * 2.0) * 0.010, sin(gait) * 0.010)
 	var drift := Vector3(-inertia.x, inertia.y, 0.0) * 0.22
-	var shake := Vector3(impulse_side * recoil * 0.045, -recoil * 0.15, recoil * 0.73) * motion
+	var shake := Vector3(impulse_side * recoil * 0.055, -recoil * 0.15, recoil * 0.68 + stroke * 0.018) * motion
+	var shoulder := (aim_blend - aim_lag) * motion
+	var seating := smoothstep(0.74, 0.77, reload_phase) * (1.0 - smoothstep(0.77, 0.825, reload_phase))
+	shake += Vector3(seating * 0.017, -absf(shoulder) * 0.049, -seating * 0.015) * motion
 	var base := HIP.lerp(AIM, aim_blend)
-	var pose := sample_pose(CAMERA_KEYS, reload_phase)
+	var pose: Array = REST_POSE if reload_phase == 0.0 else sample_pose(CAMERA_KEYS, reload_phase)
 	frame.position = base + pose[0] + (step * carried_motion + drift) * sway + shake
 	frame.rotation = Vector3(-0.061, -0.095, -0.035).lerp(Vector3.ZERO, aim_blend)
 	frame.rotation += pose[1] + Vector3(recoil * 1.18, -recoil * impulse_side * 0.18, inertia.x * 0.35 * sway) * motion
+	frame.rotation.z += (0.13 * shoulder + 0.016 * stroke * impulse_side - 0.032 * seating) * motion
 	update_reload(reload_phase)
-	curl_hand(0, [0.40 + shutter_press * 0.24, 0.67, 0.75, 0.82, 0.47])
-	pose_left_fingers(reload_phase)
+	if not is_equal_approx(last_curl, shutter_press):
+		curl_hand(0, [0.40 + shutter_press * 0.24, 0.67, 0.75, 0.82, 0.47])
+		last_curl = shutter_press
+	if reload_phase > 0.0:
+		pose_left_fingers(reload_phase)
 	update_arms()
 	var text := "%s / %02d" % ["AUTO" if automatic else "SEMI", remaining]
 	if meter.text != text:
@@ -309,6 +359,11 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 
 
 func update_reload(t: float) -> void:
+	if t == 0.0:
+		left_hand.transform = Transform3D(Basis.from_euler(SUPPORT_ROTATION), SUPPORT)
+		card_door.rotation.y = 0.0
+		card.hide()
+		return
 	var support := sample_pose(SUPPORT_KEYS, t)
 	left_hand.transform = Transform3D(Basis.from_euler(support[1]), support[0])
 	var door_open := smoothstep(0.139, 0.185, t) * (1.0 - smoothstep(0.821, 0.865, t))
@@ -319,13 +374,17 @@ func update_reload(t: float) -> void:
 		var spring := smoothstep(0.217, 0.250, t)
 		var pull := smoothstep(0.255, DROP_PHASE, t)
 		card.position = CARD_SLOT.lerp(CARD_RELEASE, spring * 0.31 + pull * 0.69)
-		card.rotation = Vector3(-0.16, -0.31, 0.16) * pull
+		card.rotation = RELEASE_ROTATION * smoothstep(0.275, 0.364, t)
 	elif t >= 0.562:
-		var approach := smoothstep(0.562, 0.713, t)
+		var approach := smoothstep(0.562, 0.677, t)
 		var insertion := smoothstep(0.728, 0.781, t)
 		card.position = CARD_RELEASE.lerp(CARD_SLOT, insertion)
 		card.position += Vector3(-0.137, -0.224, 0.146) * (1.0 - approach)
-		card.rotation = Vector3(0.35, -0.34, -0.27) * (1.0 - approach)
+		# Present the label upright, then roll the contact edge into the slot.
+		var roll := 1.0 - smoothstep(0.669, 0.731, t)
+		card.rotation = Vector3(-0.19, -0.73, 1.24) * roll
+		card.position.y += sin(approach * PI) * 0.095
+		card.position.z += sin(approach * PI) * 0.075
 
 
 func pose_left_fingers(t: float) -> void:
@@ -406,7 +465,9 @@ func sample_pose(keys: Array, progress: float) -> Array:
 		var t3 := t2 * t
 		var position: Vector3 = last[1] * (2.0 * t3 - 3.0 * t2 + 1.0) + left * (t3 - 2.0 * t2 + t)
 		position += next[1] * (-2.0 * t3 + 3.0 * t2) + right * (t3 - t2)
-		var rotation: Vector3 = last[2].lerp(next[2], smoother_rotation(t))
+		var qa := Quaternion.from_euler(last[2])
+		var qb := Quaternion.from_euler(next[2])
+		var rotation := qa.slerp(qb, smoother_rotation(t)).get_euler()
 		return [position, rotation]
 	return [keys[-1][1], keys[-1][2]]
 

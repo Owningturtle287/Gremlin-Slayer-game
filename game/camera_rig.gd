@@ -2,15 +2,14 @@ extends Node3D
 
 signal sound(cue: String)
 signal photograph(image: Image)
+signal exposed(eye: Transform3D, lens: Transform3D, tracking: Node3D)
 
 const PROP = preload("res://game/camera_prop.gd")
 const CAPACITY := 30
 const SEMI_RECYCLE := 0.19
 const AUTO_RECYCLE := 0.1
-const RELOAD_LENGTH := 2.75
-const FLASH_LENGTH := 0.071
-const SCENE_FLASH_LENGTH := 0.142
-const SCENE_FLASH_INTERVAL := 0.359
+const RELOAD_LENGTH := 2.22
+const FLASH_LENGTH := 0.038
 const TARGET_GROUP := "photo_focus_targets"
 const RELOAD_CUES := [[0.154, "latch"], [0.235, "eject"], [0.769, "insert"], [0.856, "close"]]
 
@@ -21,7 +20,7 @@ var photo_flash: SpotLight3D
 var flash_spill: OmniLight3D
 var dropped_cards: Array[RigidBody3D] = []
 var dynamic_shadows := false
-var assist: SpotLight3D
+var quality := 1
 var photo_pending := false
 var render_preview := true
 var mobile := false
@@ -38,8 +37,7 @@ var reload_phase := 0.0
 var next_cue := 0
 var recovery := 0.0
 var flash_time := 0.0
-var scene_flash_time := 0.0
-var scene_flash_cooldown := 0.0
+var just_exposed := false
 var exposure_age := 1.0
 var write_hold := 0.0
 var exposures_taken := 0
@@ -93,7 +91,11 @@ func _ready() -> void:
 	flash_spill.omni_attenuation = 1.73
 	flash_spill.visible = false
 	prop.emitter.add_child(flash_spill)
-	assist = lamp(prop.lens, Color("#d1e1dc"), 22.0, 29.0)
+	# Fast pulsed sources must not leave a temporal trail in the GI or fog.
+	for source: Light3D in [photo_flash, flash_spill]:
+		source.light_bake_mode = Light3D.BAKE_DISABLED
+		source.light_volumetric_fog_energy = 0.0
+		source.light_indirect_energy = 0.0
 
 
 func lamp(parent: Node3D, tint: Color, reach: float, angle: float) -> SpotLight3D:
@@ -120,9 +122,10 @@ func set_live(enabled: bool) -> void:
 	if not enabled:
 		photo_flash.hide()
 		flash_spill.hide()
-		scene_flash_time = 0.0
 		flash_time = 0.0
-		assist.hide()
+		photo_flash.light_energy = 0.0
+		flash_spill.light_energy = 0.0
+		prop.diffuser.emission_energy_multiplier = 0.0
 		if not photo_pending:
 			sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
@@ -159,47 +162,56 @@ func start_reload() -> void:
 
 func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> void:
 	aiming = aim_requested and not reloading
-	recovery = maxf(-AUTO_RECYCLE, recovery - delta)
+	just_exposed = false
+	var was_lit := flash_time > 0.0
+	recovery = maxf(-minf(delta, AUTO_RECYCLE * 0.45), recovery - delta)
 	flash_time = maxf(0.0, flash_time - delta)
-	scene_flash_time = maxf(0.0, scene_flash_time - delta)
-	scene_flash_cooldown = maxf(0.0, scene_flash_cooldown - delta)
 	exposure_age += delta
 	write_hold = maxf(0.0, write_hold - delta)
 	notice_time = maxf(0.0, notice_time - delta)
 	preview_delay -= delta
 	var old_phase := reload_phase
 	advance_reload(delta)
-	if not reloading and (shutter_queued or (automatic and shutter_held and remaining > 0)):
+	# Require an actual dark frame even if a slow renderer skips the entire decay.
+	if not was_lit and not reloading and (shutter_queued or (automatic and shutter_held and remaining > 0)):
 		try_capture()
 	var pulse := clampf(flash_time / FLASH_LENGTH, 0.0, 1.0)
 	update_flash()
-	assist.light_energy = 0.42 if aiming else 0.20
-	assist.visible = not reloading
+	if reduced_flash:
+		pulse *= 0.16
 	prop.update_pose(delta, pace, look, aiming, reload_phase, automatic, remaining, pulse)
 	prop.update_display(delta, exposure_age, write_hold, exposures_taken, remaining == 0 and not reloading, reloading, automatic, focus_progress)
 	if old_phase < PROP.DROP_PHASE and reload_phase >= PROP.DROP_PHASE:
 		drop_used_card(eye)
-	sensor.global_transform = prop.lens.global_transform
+	# The rendered camera is intentionally oversized for first-person framing.
+	# Keep the virtual optical axis near the sight, including at contact range.
+	sensor.global_transform = eye.global_transform
+	sensor.global_position = eye.global_position.lerp(prop.lens.global_position, 0.16)
 	if not reloading:
 		# Converge the optics with the center sight at station distances.
 		var forward := -eye.global_basis.z
 		sensor.look_at(eye.global_position + forward * 10.0, eye.global_basis.y)
 	sensor.fov = lerpf(sensor.fov, 44.0 if aiming else 55.0, 1.0 - exp(-13.0 * delta))
-	photo_flash.global_basis = sensor.global_basis
-	assist.global_basis = sensor.global_basis
+	photo_flash.global_transform = sensor.global_transform
+	flash_spill.global_position = sensor.global_position
 	update_focus_display(delta)
+	if was_lit and flash_time == 0.0:
+		# Refresh the LCD on the first unlit frame, even at the mobile preview rate.
+		preview_delay = 0.0
 	update_sensor()
+	if just_exposed:
+		exposed.emit(eye.global_transform, sensor.global_transform, focus_target if focus_locked and is_instance_valid(focus_target) else null)
 
 
 func update_flash() -> void:
-	var age := SCENE_FLASH_LENGTH - scene_flash_time
-	var core := 1.0 - smoothstep(0.016, 0.079, age)
-	var spill := 1.0 - smoothstep(0.012, SCENE_FLASH_LENGTH, age)
+	var age := FLASH_LENGTH - flash_time
+	var core := 1.0 - smoothstep(0.003, 0.026, age)
+	var spill := 1.0 - smoothstep(0.004, FLASH_LENGTH, age)
 	photo_flash.light_energy = (4.7 if reduced_flash else 28.0) * core
 	flash_spill.light_energy = (1.6 if reduced_flash else 6.9) * spill
 	photo_flash.visible = photo_flash.light_energy > 0.035
 	flash_spill.visible = flash_spill.light_energy > 0.035
-	photo_flash.shadow_enabled = dynamic_shadows and not automatic
+	photo_flash.shadow_enabled = dynamic_shadows and (quality == 2 or not automatic)
 
 
 func drop_used_card(eye: Camera3D) -> void:
@@ -216,7 +228,7 @@ func drop_used_card(eye: Camera3D) -> void:
 	card.max_contacts_reported = 2
 	var hitbox := CollisionShape3D.new()
 	var shell := BoxShape3D.new()
-	shell.size = Vector3(0.081, 0.047, 0.011)
+	shell.size = Vector3(0.080, 0.060, 0.009)
 	hitbox.shape = shell
 	card.add_child(hitbox)
 	var model := prop.card.duplicate() as Node3D
@@ -227,7 +239,7 @@ func drop_used_card(eye: Camera3D) -> void:
 		mesh.layers = 1
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(card)
-	var launch := Transform3D(Basis.from_euler(Vector3(-0.16, -0.31, 0.16)), PROP.CARD_RELEASE)
+	var launch := Transform3D(Basis.from_euler(PROP.RELEASE_ROTATION), PROP.CARD_RELEASE)
 	card.global_transform = prop.frame.global_transform * launch
 	card.reset_physics_interpolation()
 	card.linear_velocity = -eye.global_basis.z * 1.65 - eye.global_basis.x * 0.40 + Vector3.UP * 0.16
@@ -257,7 +269,7 @@ func advance_reload(delta: float) -> void:
 
 
 func try_capture() -> void:
-	if recovery > 0.0 or photo_pending:
+	if recovery > 0.00001 or photo_pending:
 		return
 	var first_in_burst := shutter_queued
 	shutter_queued = false
@@ -267,15 +279,11 @@ func try_capture() -> void:
 		return
 	remaining -= 1
 	recovery = SEMI_RECYCLE if not automatic else (AUTO_RECYCLE if first_in_burst else maxf(0.0, recovery + AUTO_RECYCLE))
+	just_exposed = true
 	flash_time = FLASH_LENGTH
 	exposure_age = 0.0
 	write_hold = 0.28 if automatic else 0.39
 	exposures_taken += 1
-	# Every exposure drives the shutter and flash head. The scene lights leave
-	# a dark interval between bright pulses even as more photos are captured.
-	if not automatic or scene_flash_cooldown <= 0.0:
-		scene_flash_time = SCENE_FLASH_LENGTH
-		scene_flash_cooldown = SCENE_FLASH_INTERVAL
 	photo_pending = render_preview
 	prop.on_capture()
 	sound.emit("shutter_burst" if automatic else "shutter")
@@ -284,9 +292,10 @@ func try_capture() -> void:
 
 
 func update_sensor() -> void:
-	if not render_preview or (preview_delay > 0.0 and not photo_pending):
+	if not render_preview or ((reloading or preview_delay > 0.0) and not photo_pending):
 		return
-	preview_delay = 0.050 if mobile else 0.029
+	var rate := 15.0 if mobile or quality == 0 else 24.0
+	preview_delay = 1.0 / (rate * (1.5 if aiming else 1.0))
 	sensor_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if photo_pending and not RenderingServer.frame_post_draw.is_connected(read_photo):
 		RenderingServer.frame_post_draw.connect(read_photo, CONNECT_ONE_SHOT)
@@ -298,7 +307,6 @@ func read_photo() -> void:
 	if exposure != null and not exposure.is_empty():
 		photograph.emit(exposure)
 	else:
-		remaining = mini(remaining + 1, CAPACITY)
 		show_notice("PHOTO COULD NOT BE SAVED")
 
 

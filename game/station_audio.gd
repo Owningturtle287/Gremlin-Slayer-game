@@ -33,7 +33,7 @@ func _ready() -> void:
 	add_child(foley)
 	ambience.stream = make_sound("room", 2.0, 17)
 	for cue in [["empty", 0.087], ["mode", 0.080], ["focus_lock", 0.094],
-		["latch", 0.089], ["eject", 0.145], ["insert", 0.164], ["close", 0.130], ["card_hit", 0.14]]:
+		["latch", 0.089], ["eject", 0.145], ["insert", 0.164], ["close", 0.130], ["card_hit", 0.14], ["hurt", 0.33]]:
 		camera_cues[cue[0]] = make_sound(cue[0], cue[1], 40 + camera_cues.size() * 13)
 	set_level(loudness)
 	if DisplayServer.get_name() != "headless":
@@ -90,6 +90,9 @@ func make_sound(kind: String, seconds: float, seed_value: int) -> AudioStreamWAV
 				var cycles := TAU * time
 				wave = sin(cycles * 41.5) * 0.081 + sin(cycles * 56.0 + sin(cycles * 0.5)) * 0.038
 				wave += sin(cycles * 98.5) * 0.019 + sin(cycles * 111.5) * 0.012
+			"hurt":
+				wave = (0.65 * sin(TAU * (109.0 - 87.0 * time) * time) + noise) * exp(-time * 16.0)
+				wave += impact(time, 0.032, 272.0, noise) * 0.38
 			"focus_lock":
 				wave = sin(TAU * 1660.0 * time) * 0.13 * minf(time * 150.0, 1.0) * exp(-time * 40.0)
 			"eject":

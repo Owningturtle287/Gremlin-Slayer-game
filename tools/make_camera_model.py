@@ -43,8 +43,8 @@ gold = finish("SD contacts", (.61, .34, .105), .72, .31)
 glass = finish("Coated optical glass", (.041, .078, .103), .59, .14)
 optics_inner = finish("Secondary lens coating", (.068, .032, .091), .63, .17)
 diffuser = finish("Flash diffuser", (.73, .82, .84), .08, .33)
-blue = finish("Blue SD shell", (.026, .181, .49), .24, .39)
-blue_edge = finish("SD injection mold edge", (.045, .264, .67), .23, .37)
+blue = finish("Blue SD shell", (.009, .024, .112), .24, .39)
+blue_edge = finish("SD injection mold edge", (.017, .052, .157), .23, .37)
 print_light = finish("Screen printing", (.65, .69, .64), .19, .5)
 
 pieces = defaultdict(list)
@@ -67,7 +67,7 @@ def bevel(obj, radius, smooth=False):
     if radius:
         modifier = obj.modifiers.new("Machined bevel", "BEVEL")
         modifier.width = radius
-        modifier.segments = 3
+        modifier.segments = 3 if radius >= .003 else (2 if radius >= .001 else 1)
         bpy.ops.object.modifier_apply(modifier=modifier.name)
     if smooth or radius:
         for face in obj.data.polygons:
@@ -201,9 +201,48 @@ for index in range(24):
 block((-.118, .142, .030), (.005, .002, .008), warm, .0005)
 group = "CameraBody"
 barrel((.129, .111, -.014), .024, .017, shell, (0, 1, 0), 28)
+group = "ShutterButton"
 barrel((.129, .120, -.014), .013, .008, edge, (0, 1, 0), 28)
+barrel((.129, .124, -.014), .010, .001, rubber, (0, 1, 0), 28, .0003)
+group = "CameraBody"
 barrel((.140, .103, .044), .011, .011, rubber_edge, (0, 1, 0), 24)
 block((.018, .110, .044), (.047, .008, .032), black, .004)
+
+# Dioptre hood, amber alignment stripe and the gasket around the viewfinder.
+block((-.013, .120, .115), (.058, .037, .010), black, .004)
+block((-.013, .120, .120), (.046, .028, .006), glass, .003)
+block((-.013, .122, .124), (.029, .018, .003), optics_inner, .001)
+for side in [-1, 1]:
+    block((-.013 + side * .034, .120, .115), (.011, .047, .021), rubber, .004)
+    block((-.013, .120 + side * .020, .115), (.073, .009, .021), rubber, .004)
+    barrel((-.014 + side * .044, .244, .008), .004, .005, edge, segments=16)
+    # Hinged strap eyes with exposed pins at the ends.
+    x = side * .197 + .012
+    block((x, .064, -.029), (.019, .023, .040), frame, .004)
+    barrel((x, .064, -.012), .006, .016, edge, segments=16)
+    block((x + side * .009, .064, -.029), (.008, .010, .025), black, .002)
+for i in range(13):
+    block((-.046 + .0054 * i, .263, .006), (.0027, .006, .003), black, .0006)
+# Flash capacitor status window, vent slots, PC sync socket and weather seals.
+block((-.014, .245, .010), (.074, .023, .005), black, .002)
+for i in range(5):
+    block((-.041 + i * .014, .238, .013), (.010, .002, .001), warm if i == 0 else edge, .0003)
+for i in range(6):
+    block((-.178, .018 + .008 * i, -.030), (.006, .003, .054), black, .0008)
+barrel((-.182, -.053, -.051), .016, .009, edge, (-1,0,0), 28)
+barrel((-.187, -.053, -.051), .012, .004, rubber, (-1,0,0), 24)
+barrel((-.190, -.053, -.051), .007, .005, black, (-1,0,0), 18)
+# Rear thumb wheel with a hairline index and engraved exposure scale.
+barrel((.067, .095, .082), .021, .016, black, segments=32)
+barrel((.067, .095, .091), .016, .006, rubber_edge, segments=32)
+for i in range(22):
+    a = i * 2 * pi / 22
+    block((.067 + .018*cos(a), .095 + .018*sin(a), .092), (.003, .0025, .005),
+          warm if i == 6 else edge, .00045, rotation=((0,0,1),a))
+for i in range(9):
+    x = -.133 + i * .0065
+    block((x, .091, .087), (.0016, .007 if i % 4 == 0 else .004, .002),
+          warm if i == 4 else print_light, .0003)
 
 # Lower composite camera cage and a sculpted shoulder brace.
 block((.002, -.140, -.034), (.342, .041, .298), frame, .007)
@@ -233,8 +272,8 @@ for index in range(5):
 
 # Port-side card well, eject spring, and the separate hinged cover.
 block((-.181, -.034, .025), (.017, .111, .095), black, .008)
-block((-.190, -.037, .029), (.008, .063, .017), edge, .003)
-block((-.195, -.037, .029), (.004, .052, .010), black, .0012)
+block((-.190, -.037, .029), (.008, .071, .017), edge, .003)
+block((-.195, -.037, .029), (.004, .063, .010), black, .0012)
 block((-.197, -.037, .039), (.005, .042, .004), blue_edge, .0010)
 for index in range(6):
     block((-.197, -.056 + index * .0075, .027), (.002, .003, .004), gold, .0004)
@@ -248,28 +287,49 @@ block((-.210, -.077, .031), (.006, .005, .055), edge, .0010)
 for n in range(5):
     block((-.214, -.019 + n * .006, .036), (.003, .0025, .028), rubber_edge, .001)
 group = "BlueCard"
-# This fictional card is blue with a clipped corner and exposed contacts.
-points = [(-.042, -.023), (.042, -.023), (.042, .013), (.030, .025), (-.042, .025)]
-vertices = [world((x, y, z)) for z in [-.004, .004] for x, y in points]
-faces = [(4, 3, 2, 1, 0), (5, 6, 7, 8, 9)]
-for i in range(5):
-    j = (i + 1) % 5
-    faces.append((i, j, j + 5, i + 5))
-mesh = bpy.data.meshes.new("Clipped card silhouette")
+# Full-size SD, long axis along the insertion rail. The UVs trace the
+# supplied photograph in pixel coordinates. Keep the two side notches,
+# sliding lock and gold contact rail in geometry, even on ejected cards.
+outline = [
+    (185, 6), (894, 6), (1045, 158), (1045, 370), (1019, 370), (1019, 436),
+    (1045, 436), (1045, 1162), (1033, 1182), (1014, 1190), (707, 1190),
+    (691, 1178), (607, 1178), (587, 1190), (177, 1190), (155, 1171),
+    (155, 551), (185, 551), (185, 290), (155, 290), (155, 37), (165, 17)
+]
+points = [((600 - v) / 15000, (600 - u) / 15000) for u, v in reversed(outline)]
+n = len(points)
+vertices = [world((x, y, z)) for z in [-.0034, .0034] for x, y in points]
+faces = [tuple(reversed(range(n))), tuple(range(n, 2*n))]
+for i in range(n):
+    j = (i + 1) % n
+    faces.append((i, j, j + n, i + n))
+mesh = bpy.data.meshes.new("SD injection mould")
 mesh.from_pydata(vertices, [], faces)
 card = bpy.data.objects.new("Card shell", mesh)
 bpy.context.collection.objects.link(card)
 activate(card)
-bevel(card, .0012)
+bevel(card, .00039)
 put(card, blue)
-block((-.004, .002, .0045), (.052, .031, .0015), blue_edge, .0016)
-block((-.018, -.013, .0057), (.022, .003, .0008), print_light, .0003)
-block((-.034, .024, .0), (.012, .003, .004), black, .0006)
-for index in range(7):
-    block((.033, -.016 + .0054 * index, -.0043), (.013, .0036, .0012), gold, .0004)
+face = bpy.data.meshes.new("Printed SD face")
+face.from_pydata([world((x, y, .00343)) for x, y in points], [], [tuple(range(n))])
+uv = face.uv_layers.new(name="Label UV")
+for loop in face.loops:
+    u, v = outline[n - 1 - loop.vertex_index]
+    uv.data[loop.index].uv = (u / 1200, 1 - v / 1200)
+label = bpy.data.objects.new("SD label", face)
+bpy.context.collection.objects.link(label)
+put(label, finish("SD fascia", (1, 1, 1), 0, .46))
+block((.0165, .0289, 0), (.0071, .0026, .0064), print_light, .00045)
+for i in range(9):
+    y = .024 - .0058 * i
+    x = .0295 - (.003 if i in (0, 8) else 0)
+    block((x, y, -.00349), (.014, .0046, .0005), gold, .00023)
+    block((x, y - .0027, -.00391), (.016, .0007, .0014), blue_edge, .0003)
+block((-.036, 0, -.0035), (.0021, .041, .0008), blue_edge, .0003)
 
 pivots = {
     "CameraBody": (0, 0, 0),
+    "ShutterButton": (.129, .120, -.014),
     "CardDoor": (-.198, -.029, .080),
     "BlueCard": (0, 0, 0),
     "DriveDial": (-.115, .120, .010),
@@ -291,10 +351,13 @@ for name, objects in pieces.items():
         if len(objects_by_material) > 1:
             bpy.ops.object.join()
         obj = bpy.context.object
+        if material != "SD fascia":
+            while obj.data.uv_layers:
+                obj.data.uv_layers.remove(obj.data.uv_layers[0])
         obj.name = f"{name} · {material}"
         obj.parent = parent
         obj.matrix_parent_inverse = parent.matrix_world.inverted()
 
 OUT.mkdir(parents=True, exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=str(OUT / "relay_camera.glb"), export_format="GLB",
-                          export_texcoords=False, export_tangents=False, export_animations=False)
+                          export_texcoords=True, export_tangents=False, export_animations=False)

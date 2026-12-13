@@ -1,5 +1,7 @@
 extends Node3D
 
+const BOUNCE = preload("res://art/station_bounce.png")
+const FINISH = preload("res://game/station_surface.gdshader")
 const STATION_ATMOSPHERE = preload("res://game/station_atmosphere.gd")
 const FOCUS_TARGET = preload("res://game/focus_target.gd")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
@@ -27,6 +29,15 @@ var environment: Environment
 var atmosphere: Node3D
 var elapsed := 0.0
 var meshes := {}
+var batches := {}
+var finishes := {}
+var shadow_budget := 1
+var last_eye := Vector3.INF
+var budget_delay := 0.0
+var static_parts := 0
+var batch_count := 0
+var bounce_gain := 1.0
+var paths = preload("res://game/station_paths.gd").new()
 
 
 func _ready() -> void:
@@ -44,6 +55,7 @@ func _ready() -> void:
 	make_environment()
 	build_corridor()
 	build_crossroads()
+	commit_station()
 	build_inspection_carriage()
 	atmosphere = STATION_ATMOSPHERE.new()
 	add_child(atmosphere)
@@ -53,6 +65,10 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	elapsed += delta
+	budget_delay -= delta
+	if budget_delay <= 0.0:
+		budget_delay = 0.22
+		update_shadow_budget()
 	if not fixtures.is_empty():
 		fixtures[0].light_energy = 1.65 + sin(elapsed * 2.3) * 0.14
 		var pulse := pow(maxf(0.0, sin(elapsed * 0.76)), 10.0)
@@ -66,11 +82,11 @@ func make_environment() -> void:
 	environment.background_color = Color("#0b1217")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#9ab7c2")
-	environment.ambient_light_energy = 0.25
+	environment.ambient_light_energy = 0.115
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.fog_enabled = true
 	environment.fog_light_color = Color("#152327")
-	environment.fog_density = 0.037
+	environment.fog_density = 0.027
 	environment.fog_sky_affect = 0.0
 	world.environment = environment
 	add_child(world)
@@ -86,11 +102,15 @@ func set_quality(quality: int) -> void:
 	environment.ssao_light_affect = 0.15
 	environment.ssil_enabled = enhanced
 	environment.ssil_radius = 1.36
-	environment.ssil_intensity = 0.76
+	environment.ssil_intensity = 0.37 if high else 0.64
 	environment.ssr_enabled = high
 	environment.sdfgi_enabled = high
-	environment.sdfgi_min_cell_size = 0.22
-	environment.sdfgi_energy = 0.75
+	environment.sdfgi_min_cell_size = 0.16
+	environment.sdfgi_use_occlusion = high
+	environment.sdfgi_read_sky_light = false
+	environment.sdfgi_cascades = 4
+	environment.sdfgi_bounce_feedback = 0.43
+	environment.sdfgi_energy = 0.91
 	environment.glow_enabled = enhanced
 	environment.glow_intensity = 0.30
 	environment.glow_bloom = 0.037
@@ -102,10 +122,32 @@ func set_quality(quality: int) -> void:
 	environment.volumetric_fog_detail_spread = 1.71
 	environment.volumetric_fog_anisotropy = 0.23
 	atmosphere.set_quality(quality)
-	for light in key_lights:
-		light.shadow_enabled = quality > 0 or light == key_lights[0]
+	bounce_gain = 0.45 if high else (1.26 if enhanced else 1.65)
+	for material in finishes.values():
+		material.set_shader_parameter("bounce_gain", bounce_gain)
+	shadow_budget = [1, 3, 5][quality] if forward else [1, 2, 3][quality]
+	last_eye = Vector3.INF
+	update_shadow_budget()
 	for probe in probes:
 		probe.intensity = 0.70 if enhanced else 0.43
+
+
+func update_shadow_budget() -> void:
+	var camera := get_viewport().get_camera_3d()
+	var eye := camera.global_position if camera else SPAWN
+	if eye.distance_squared_to(last_eye) < 0.36:
+		return
+	last_eye = eye
+	var ranked := key_lights.duplicate()
+	# A small preference for resident shadow maps prevents thrashing when
+	# crossing the midpoint between two overhead fixtures.
+	ranked.sort_custom(func(a: SpotLight3D, b: SpotLight3D) -> bool:
+		var da := a.position.distance_squared_to(eye) - (3.0 if a.shadow_enabled else 0.0)
+		var db := b.position.distance_squared_to(eye) - (3.0 if b.shadow_enabled else 0.0)
+		return da < db)
+	for i in ranked.size():
+		var light: SpotLight3D = ranked[i]
+		light.shadow_enabled = i < shadow_budget and light.position.distance_squared_to(eye) < 144.0
 
 
 func add_reflections(pos: Vector3, bounds: Vector3) -> void:
@@ -128,7 +170,14 @@ func add_key_light(pos: Vector3, alarm: bool) -> void:
 	spot.rotation.x = -PI * 0.5
 	spot.light_color = Color("#ff8d6c") if alarm else Color("#bcdbe5")
 	spot.light_energy = 3.05 if alarm else 2.55
-	spot.light_size = 0.27
+	spot.light_size = 0.18
+	spot.light_bake_mode = Light3D.BAKE_STATIC
+	spot.light_indirect_energy = 0.82
+	spot.shadow_blur = 1.17
+	spot.distance_fade_enabled = true
+	spot.distance_fade_begin = 15.0
+	spot.distance_fade_length = 4.0
+	spot.distance_fade_shadow = 11.0
 	spot.light_cull_mask = 1
 	spot.spot_range = 8.0
 	spot.spot_angle = 59.0 if alarm else 52.0
@@ -273,15 +322,17 @@ func fixture(pos: Vector3, alarm: bool) -> void:
 	var light := OmniLight3D.new()
 	light.position = pos + Vector3(0, -0.31, 0)
 	light.light_color = Color("#ff6046") if alarm else Color("#b7d9e3")
-	light.light_energy = 1.55 if alarm else 2.32
+	light.light_energy = 1.18 if alarm else 1.55
+	light.light_bake_mode = Light3D.BAKE_STATIC
+	light.light_indirect_energy = 0.62
 	light.omni_range = 5.1 if alarm else 6.2
 	light.omni_attenuation = 1.35
 	add_child(light)
 	if is_equal_approx(pos.z, -0.2) or is_equal_approx(pos.z, -10.68):
 		fixtures.append(light)
 		add_key_light(pos, alarm)
-	elif is_equal_approx(pos.z, -6.9):
-		add_key_light(pos, false)
+	else:
+		add_key_light(pos, alarm)
 
 
 func world_sign(pos: Vector3, yaw: float, words: String, size: int) -> void:
@@ -320,6 +371,7 @@ func door(origin: Vector3, yaw: float, words: String) -> void:
 	light.position = origin + frame * Vector3(0, 2.73, 0.59)
 	light.light_color = Color("#ffd694")
 	light.light_energy = 1.7
+	light.light_bake_mode = Light3D.BAKE_STATIC
 	light.omni_range = 3.9
 	light.omni_attenuation = 1.55
 	add_child(light)
@@ -352,21 +404,20 @@ func box(pos: Vector3, size: Vector3, material: Material, solid := false, yaw :=
 		var geometry := BoxMesh.new()
 		geometry.size = size
 		meshes[key] = geometry
-	var object := MeshInstance3D.new()
-	object.mesh = meshes[key]
-	object.material_override = material
-	object.gi_mode = GeometryInstance3D.GI_MODE_STATIC if not geometry_parent else GeometryInstance3D.GI_MODE_DISABLED
-	object.position = pos
-	object.rotation.y = yaw
-	(geometry_parent if geometry_parent else self).add_child(object)
+	var pose := Transform3D(Basis(Vector3.UP, yaw), pos)
+	submit_part(meshes[key], material, pose)
 	if solid:
+		paths.mark(pos, size, yaw)
 		var body := StaticBody3D.new()
+		var albedo: Color = material.albedo_color.srgb_to_linear()
+		body.set_meta("diffuse", Vector3(albedo.r, albedo.g, albedo.b) * (1.0 - material.metallic))
 		var hitbox := CollisionShape3D.new()
 		var shape := BoxShape3D.new()
 		shape.size = size
 		hitbox.shape = shape
 		body.add_child(hitbox)
-		object.add_child(body)
+		body.transform = pose
+		add_child(body)
 
 
 func pipe(start: Vector3, end: Vector3, radius: float, material: Material) -> void:
@@ -379,12 +430,54 @@ func pipe(start: Vector3, end: Vector3, radius: float, material: Material) -> vo
 		geometry.top_radius = radius
 		geometry.bottom_radius = radius
 		meshes[key] = geometry
-	var object := MeshInstance3D.new()
-	object.mesh = meshes[key]
-	object.material_override = material
-	object.position = start.lerp(end, 0.5)
-	(geometry_parent if geometry_parent else self).add_child(object)
-	object.quaternion = Quaternion(Vector3.UP, (end - start).normalized())
+	var orientation := Basis(Quaternion(Vector3.UP, (end - start).normalized()))
+	submit_part(meshes[key], material, Transform3D(orientation, start.lerp(end, 0.5)))
+
+
+func submit_part(mesh: Mesh, material: StandardMaterial3D, pose: Transform3D) -> void:
+	if geometry_parent:
+		var moving := MeshInstance3D.new()
+		moving.mesh = mesh
+		moving.material_override = material
+		moving.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		moving.transform = pose
+		geometry_parent.add_child(moving)
+		return
+	# Keep room bounds small enough for frustum culling and local lighting.
+	var sector := 0 if pose.origin.z > -11.0 else (1 if pose.origin.x < -2.0 else (2 if pose.origin.x < 2.0 else 3))
+	if not batches.has(material):
+		batches[material] = {}
+	if not batches[material].has(sector):
+		batches[material][sector] = SurfaceTool.new()
+		batches[material][sector].begin(Mesh.PRIMITIVE_TRIANGLES)
+	batches[material][sector].append_from(mesh, 0, pose)
+	static_parts += 1
+
+
+func commit_station() -> void:
+	for source: StandardMaterial3D in batches:
+		var material: Material = source
+		if not source.emission_enabled:
+			var finish := ShaderMaterial.new()
+			finish.shader = FINISH
+			finish.set_shader_parameter("bounce_atlas", BOUNCE)
+			finish.set_shader_parameter("finish_map", source.albedo_texture)
+			finish.set_shader_parameter("concrete_normal", NORMAL)
+			finish.set_shader_parameter("tint", source.albedo_color)
+			finish.set_shader_parameter("base_roughness", source.roughness)
+			finish.set_shader_parameter("metalness", source.metallic)
+			finish.set_shader_parameter("concrete", source.normal_enabled)
+			finishes[source] = finish
+			material = finish
+		for builder: SurfaceTool in batches[source].values():
+			var visual := MeshInstance3D.new()
+			visual.mesh = builder.commit()
+			visual.material_override = material
+			visual.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+			add_child(visual)
+			batch_count += 1
+	batches.clear()
+	meshes.clear()
 
 
 func surface(tint: Color, roughness: float, metal: float, texture: Texture2D = null, normal: Texture2D = null) -> StandardMaterial3D:

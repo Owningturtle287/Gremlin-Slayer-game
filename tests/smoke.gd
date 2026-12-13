@@ -31,8 +31,10 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	expect(game.screen == "game" and game.player.mobile_mode, "mobile loads the shared first-person scene")
-	expect(game.gremlins.size() == 2, "two gremlins spawn in mobile mode")
-	var first_gremlin: Node3D = game.gremlins[0]
+	expect(game.round_state.living.size() == 1, "one gremlin spawns in mobile mode")
+	var first_gremlin: Node3D = game.round_state.living[0]
+	expect(first_gremlin.global_position.distance_to(game.player.global_position) > 12.0, "the opening spawn is distant")
+	expect(first_gremlin.focus.global_position.y < 1.10, "the gremlin is well below standing eye height")
 	expect(first_gremlin.observer == game.player and first_gremlin.legs.size() == 2, "the deployed gremlin uses the articulated model and watches the player")
 	var player: Node = game.player
 	var spawn: Vector3 = player.global_position
@@ -66,9 +68,9 @@ func run() -> void:
 	await process_frame
 	expect(player.equipment.reloading, "the touch reload button starts a card swap")
 	game.handle_command("pause")
-	expect(not first_gremlin.is_processing(), "pause freezes the gremlin patrol")
+	expect(not first_gremlin.is_physics_processing(), "pause freezes the gremlin hunt")
 	press("MAIN MENU")
-	expect(game.gremlins.is_empty(), "leaving a session removes its gremlins")
+	expect(game.round_state == null, "leaving a session removes its gremlins")
 	press("PLAY")
 	press("DESKTOP MODE")
 	press("BASIC SURVIVAL 100")
@@ -77,7 +79,7 @@ func run() -> void:
 	await process_frame
 	player = game.player
 	expect(game.screen == "game" and not player.mobile_mode, "desktop loads the shared first-person scene")
-	expect(game.gremlins.size() == 2, "the gremlins also spawn on desktop")
+	expect(game.round_state.living.size() == 1, "the gremlins also spawn on desktop")
 	var before: Vector3 = player.global_position
 	Input.action_press("move_forward")
 	await create_timer(0.6).timeout
@@ -86,21 +88,22 @@ func run() -> void:
 	var equipment: Node3D = player.equipment
 	equipment.set_aim(true)
 	await create_timer(0.56).timeout
-	expect(equipment.aiming and is_instance_valid(equipment.focus_target), "aim tracks the moving calibration carriage")
-	var gremlin: Node3D = game.gremlins[0]
+	expect(equipment.aiming and is_instance_valid(equipment.focus_target), "aim tracks a moving subject")
+	var gremlin: Node3D = game.round_state.living[0]
 	var gremlin_spawn: Vector3 = gremlin.global_position
-	gremlin.hold = 0.0
+	gremlin.set_physics_process(false)
 	gremlin.call_delay = 0.0
-	var plant_start: Vector3 = gremlin.legs[0].plant
+	var planted: Vector3 = gremlin.legs[0].plant
 	var planted_frames := 0
 	for index in range(43):
-		gremlin._process(1.0 / 60.0)
-		if gremlin.legs[0].plant.is_equal_approx(plant_start):
+		gremlin._physics_process(1.0 / 60.0)
+		if gremlin.legs[0].plant.is_equal_approx(planted) and gremlin.legs[0].progress == 1.0:
 			planted_frames += 1
-	expect(gremlin.global_position.distance_to(gremlin_spawn) > 0.30, "a gremlin follows its corridor patrol")
+		planted = gremlin.legs[0].plant
+	expect(gremlin.global_position.distance_to(gremlin_spawn) > 0.30, "a gremlin pursues the player")
 	expect(planted_frames > 4 and planted_frames < 43, "the gremlin plants a foot before swinging it to the next step")
 	expect(is_instance_valid(gremlin.voice.stream), "a nearby gremlin schedules a creature vocalization")
-	expect(gremlin.head.get_child_count() > 0 and get_nodes_in_group("photo_focus_targets").size() == 3,
+	expect(gremlin.head.get_child_count() > 0 and get_nodes_in_group("photo_focus_targets").size() == 2,
 		"gremlins are autofocus subjects")
 	equipment.set_shutter(true)
 	equipment.update_pose(0.40, 0, Vector2.ZERO, player.camera)
@@ -115,6 +118,10 @@ func run() -> void:
 	equipment.update_pose(0.20, 0, Vector2.ZERO, player.camera)
 	equipment.toggle_drive()
 	equipment.set_shutter(true)
+	var cues := []
+	equipment.sound.connect(func(cue: String) -> void: cues.append(cue))
+	var exposures := []
+	equipment.exposed.connect(func(_eye, _lens, _subject) -> void: exposures.append(true))
 	var peaks := 0
 	var dark_frames := 0
 	var rising_edge := true
@@ -127,7 +134,8 @@ func run() -> void:
 			dark_frames += 1
 			rising_edge = true
 	expect(28 - equipment.remaining in [10, 11], "automatic capture targets ten exposures per second")
-	expect(peaks in [2, 3], "automatic capture has repeated flashes close to semi-auto peak output")
+	expect(peaks == 28 - equipment.remaining, "one automatic light pulse for every exposure")
+	expect(cues.count("shutter_burst") == peaks and exposures.size() == peaks, "shutter sounds, exposures and flashes stay together")
 	expect(dark_frames >= 27, "automatic flash lights turn off between bright pulses")
 	expect(equipment.prop.recoil > 0.0, "the burst moves the camera on its recoil spring")
 	for index in range(184):
@@ -141,13 +149,15 @@ func run() -> void:
 	var resting_tip: Vector3 = equipment.prop.left_hand.to_local(equipment.prop.fingertip("index", 0.024))
 	expect(left_grip.basis.determinant() > 0.99, "the left hand starts with a proper rotation and positive scale")
 	equipment.start_reload()
-	equipment.update_pose(0.81, 0, Vector2.ZERO, player.camera)
+	equipment.update_pose(equipment.RELOAD_LENGTH * 0.305, 0, Vector2.ZERO, player.camera)
 	expect(equipment.remaining == 0 and equipment.prop.card.visible, "reload shows the ejected blue card before refilling")
+	var labels := equipment.prop.card.find_children("*SD fascia*", "MeshInstance3D", true, false) as Array
+	expect(labels.size() == 1 and labels[0].material_override.albedo_texture == equipment.prop.SD_FRONT, "the SD card uses the supplied label")
 	var pinch: Vector3 = equipment.prop.fingertip("index", 0.024).lerp(equipment.prop.fingertip("thumb", 0.021), 0.5)
 	var edge: Vector3 = equipment.prop.card.to_global(Vector3(-0.032, -0.007, 0.0))
 	expect(pinch.distance_to(edge) < 0.065, "the hand follows the card edge during removal")
 	expect(equipment.prop.card.position.x < -0.20 and equipment.prop.card_door.rotation.y > 1.0, "the door and card open on the left")
-	equipment.update_pose(0.34, 0, Vector2.ZERO, player.camera)
+	equipment.update_pose(equipment.RELOAD_LENGTH * 0.12, 0, Vector2.ZERO, player.camera)
 	expect(equipment.dropped_cards.size() == 1, "the old card is released into the world once")
 	await create_timer(0.74).timeout
 	if not equipment.dropped_cards.is_empty():
@@ -172,6 +182,14 @@ func run() -> void:
 		expect(equipment.prop.left_hand.transform.is_equal_approx(left_grip), "subsequent reloads restore the same left grip")
 		var tip: Vector3 = equipment.prop.left_hand.to_local(equipment.prop.fingertip("index", 0.024))
 		expect(tip.distance_to(resting_tip) < 0.0001, "finger articulation returns to the same support grip")
+	equipment.set_shutter(true)
+	var previous := false
+	for _i in range(12):
+		equipment.update_pose(0.17, 0, Vector2.ZERO, player.camera)
+		var lit: bool = equipment.photo_flash.visible or equipment.flash_spill.visible
+		expect(lit != previous, "a stalled renderer still gets a dark frame between pulses")
+		previous = lit
+	equipment.set_shutter(false)
 	game.handle_command("pause")
 	expect(game.screen == "pause" and not player.controls_active, "pause releases gameplay input")
 	press("RESUME")

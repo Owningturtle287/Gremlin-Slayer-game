@@ -127,8 +127,8 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			spacer(18)
 			if screen == "lobby":
 				button(column, "BASIC SURVIVAL 100", "launch", true)
-				column.add_child(label("Center a gremlin and shoot to take it down.", 22, INK))
-				column.add_child(label("Survive 100 kills. Change cards every 30 shots.", 20, MUTED))
+				column.add_child(label("Line up the + for full flash power.", 22, INK))
+				column.add_child(label("Perfect hits   ·   Head 2   /   Chest 3   /   Limbs 6", 20, MUTED))
 				column.add_child(label("Rapid flashes in Auto. Adjust in Settings.", 19, AMBER))
 				spacer(12)
 				button(column, "CHANGE PLATFORM", "platform")
@@ -306,7 +306,6 @@ func update_gameplay(heading: float, equipment: Node3D, diagnostic: bool) -> voi
 		item_status.text = equipment.notice
 	elif equipment.remaining == 0:
 		item_status.text = "SD CARD FULL  /  RELOAD"
-	reticle.refresh(equipment.aiming)
 	focus_status.visible = equipment.aiming
 	focus_status.text = "AF-C  /  TRACKING" if equipment.focus_locked else "AF-C  /  SEARCHING"
 	focus_status.add_theme_color_override("font_color", Color("#99e7c2") if equipment.focus_locked else MUTED)

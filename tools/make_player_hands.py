@@ -65,7 +65,7 @@ def ball(position, dimensions, orientation=None):
 
 
 def skin_mesh():
-    spacing = .0027
+    spacing = .00225
     minimum = np.array((-.108, -.047, -.038))
     maximum = np.array((.070, .202, .037))
     axes = [np.arange(low, high, spacing, dtype=np.float32) for low, high in zip(minimum, maximum)]
@@ -133,12 +133,26 @@ def skin_mesh():
 
 ball((0, .018, -.003), (.034, .045, .021))
 ball((.001, .047, -.002), (.043, .037, .022))
-ball((.002, .065, .000), (.047, .028, .019))
+ball((.002, .064, .000), (.045, .026, .016))
+# The radial mound of the thumb and the two bony wrist landmarks.
+ball((-.030, .030, -.010), (.018, .031, .017))
+ball((-.026, -.002, .001), (.009, .016, .012))
+ball((.026, -.001, .002), (.009, .014, .014))
 ball((-.024, .044, -.011), (.022, .031, .016))
 ball((.024, .037, -.010), (.021, .035, .014))
 ball((-.002, -.014, -.003), (.030, .029, .019))
 for name, coordinates in DIGITS.items():
     radii = WIDTHS[name]
+    if name != "thumb":
+        # Slight raised tendons converge toward the wrist. Give the palm pads
+        # separate volumes, leaving a shallow hollow through the center.
+        root = Vector(coordinates[0])
+        origin = Vector((root.x * .39, .008, .014))
+        knuckle = root + Vector((0, -.004, .015))
+        tendon = knuckle - origin
+        ball(origin.lerp(knuckle, .55), (.0038, tendon.length * .48, .0046),
+             tendon.to_track_quat("Y", "Z"))
+        ball(root + Vector((0, -.008, -.010)), (.0127, .014, .010))
     for index, radius in enumerate(radii):
         start, end = Vector(coordinates[index]), Vector(coordinates[index + 1])
         direction = end - start
@@ -146,21 +160,23 @@ for name, coordinates in DIGITS.items():
         half_length = direction.length * .55 + radius * .63
         center = start.lerp(end, .46 if index == 2 else .5)
         if index == 2:
-            half_length = direction.length * .48 + radius * .34
+            half_length = direction.length * .46 + radius * .28
+            ball(end - .17 * direction + Vector((0, 0, -.0013)),
+                 (radius * .86, radius * .78, radius * .75), direction.to_track_quat("Y", "Z"))
         ball(center, (radius, half_length, radius * .85), direction.to_track_quat("Y", "Z"))
         if index < 2:
-            ball(end + Vector((0, 0, .0010)), (radius * .89, radius * .76, radius * .88))
+            ball(end + Vector((0, 0, .0010)), (radius * .92, radius * .79, radius * .92))
         if index == 0 and name != "thumb":
-            ball(start + Vector((0, -.004, .003)), (radius * 1.15, radius, radius * .93))
+            ball(start + Vector((0, -.006, .007)), (radius * 1.04, radius * 1.14, radius * .96))
 
 hand = skin_mesh()
 active(hand)
 smooth = hand.modifiers.new("Skin smoothing", "SMOOTH")
 smooth.factor = .58
-smooth.iterations = 4
+smooth.iterations = 5
 bpy.ops.object.modifier_apply(modifier=smooth.name)
 decimate = hand.modifiers.new("Game geometry", "DECIMATE")
-decimate.ratio = .63
+decimate.ratio = .43
 bpy.ops.object.modifier_apply(modifier=decimate.name)
 bone_names = ["palm"]
 bone_ranges = [(Vector((0, 0, 0)), Vector((0, .073, 0)))]
@@ -182,10 +198,25 @@ def distance_to(segment, point):
 
 
 def color_skin(x, y, z):
-    grain = .011 * math.sin(x * 740 + y * 261 + z * 550) * math.sin(y * 990 - z * 312)
-    darker = .028 * (1 - max(0, min(1, (z + .018) / .029)))
-    warmth = .025 if y > .105 else 0
-    return (.426 + grain - darker + warmth, .313 + .78 * grain - darker, .253 + .58 * grain - .79 * darker, 1.0)
+    # Paint capillary colour around moving joints, fine transverse folds on
+    # their flexor sides and muted veins under the back of the hand.
+    joint, fold, vein = 0., 0., 0.
+    for name, digit in DIGITS.items():
+        for i, (a, b, c) in enumerate(digit):
+            if abs(x-a) > .026 or abs(y-b) > .025:
+                continue
+            joint = max(joint, math.exp(-((x-a)/.012)**2 - ((y-b)/.011)**2))
+            if i < 3:
+                f = y-b + 7*(x-a)**2 + .0008*math.sin(x*327)
+                fold = max(fold, math.exp(-(f/.0015)**2 - ((x-a)/.010)**2))
+        if name != "thumb" and y < .070 and z > .010:
+            v = digit[0][0] * (.43 + y*7.4) + .003*math.sin(y*119 + x*60)
+            vein += math.exp(-((v-x)/.0024)**2) * math.exp(-((y-.032)/.030)**2)
+    grain = .012 * math.sin(x*740 + y*261 + z*550) * math.sin(y*990 - z*312)
+    warmth = .036 * joint + .036 * max(0., min(1., -z/.019))
+    shade = grain - .056*fold - .025*vein
+    return (.452 + shade + warmth - .018*vein, .274 + .76*shade - .5*warmth,
+            .202 + .59*shade - .21*warmth + .016*vein, 1.0)
 
 
 def skin_weights(point):
@@ -202,7 +233,9 @@ def skin_weights(point):
     if not candidates:
         return [0, 0, 0, 0], [1, 0, 0, 0]
     _, joints, distances, offset = min(candidates, key=lambda row: row[0])
-    palm = math.exp(-((max(0, offset + .006)) / .013) ** 2) * .85
+    # Keep the shared web close to the palm until a finger separates.
+    t = min(1., max(0., (offset + .009) / .027))
+    palm = 1 - t*t*(3-2*t)
     weights = [math.exp(-((d - min(distances)) / .007) ** 2) for d in distances]
     weights = [w / sum(weights) * (1 - palm) for w in weights]
     return [*joints, 0], [*weights, palm]
@@ -219,18 +252,18 @@ for name, coordinates in DIGITS.items():
     across = direction.cross(Vector((0, 0, 1))).normalized()
     radius = WIDTHS[name][-1]
     verts = []
-    columns = 7
-    rows = 8
+    columns = 10
+    rows = 11
     for j in range(rows):
         t = j / (rows - 1)
         narrow = (.60 + .36 * math.sin(math.pi * t * .80))
         for i in range(columns):
             edge = (i / (columns - 1) - .5) * 2
-            p = first + direction * (length * (.39 + .54 * t))
+            p = first + direction * (length * (.36 + .56 * t))
             if j == rows - 1:
                 p -= direction * (edge * edge) * .0019
             p += across * (edge * radius * .64 * narrow)
-            p.z += radius * (.88 - .20 * edge * edge - .19 * t * t)
+            p.z += radius * (.93 - .19 * edge * edge - .20 * t * t)
             verts.append(tuple(p))
     faces = []
     for j in range(rows - 1):
@@ -248,8 +281,8 @@ for name, coordinates in DIGITS.items():
 
 # Low-cost irregular cloth rings provide a proper forearm silhouette and cuff.
 verts = []
-sides = 48
-rings = 29
+sides = 72
+rings = 65
 for j in range(rings):
     t = j / (rings - 1)
     y = t * .36
@@ -257,10 +290,18 @@ for j in range(rings):
         a = i * math.tau / sides
         fold = (.0025 * math.sin(a * 7 + t * 17) + .0018 * math.sin(a * 10 - t * 26))
         fold *= (.2 + .8 * min(1, t * 6))
-        if j < 4:
-            fold = .00073 * math.sin(a * 20) + (.0009 if j in (1, 3) else 0)
-        rx = .033 + .027 * math.sin(t * math.pi * .51) + fold
-        rz = .029 + .024 * math.sin(t * math.pi * .51) + fold
+        # Narrow compression folds around the crook, diagonal creases on the
+        # forearm and raised edges on the elastic wrist binding.
+        for center, angle, height in [(.14, .3, .004), (.22, 2.1, .0047),
+                                       (.33, 1.1, .003), (.43, 3.0, .005), (.54, 1.5, .004)]:
+            d = (t - center - .027 * math.sin(a + angle)) / .021
+            fold += height * (math.exp(-d*d) - .64*math.exp(-(d-.99)**2))
+        if j < 7:
+            fold = .00092 * math.sin(a * 24) + (.0014 if j in (1, 5) else 0)
+        if j in (7, 8):
+            fold += .003
+        rx = .036 + .032 * math.sin(t * math.pi * .51) + fold
+        rz = .031 + .028 * math.sin(t * math.pi * .51) + fold
         verts.append((rx * math.cos(a), y, rz * math.sin(a)))
 faces = []
 for j in range(rings - 1):
@@ -280,7 +321,7 @@ for vertex in mesh.vertices:
     surface.data[vertex.index].color = (.093 + t, .102 + t, .086 + t, 1)
 for face in mesh.polygons:
     j, i = divmod(face.index, sides)
-    face.material_index = 1 if j < 3 else (2 if i in (8, 9) or (j in (3, 9) and i % 3 != 0) else 0)
+    face.material_index = 1 if j < 6 else (2 if i in (12, 13) or (j in (6, 8) and i % 3 != 0) else 0)
     face.use_smooth = True
 
 OUT.mkdir(parents=True, exist_ok=True)
@@ -300,8 +341,8 @@ def write_hand_glb(filename, left=False):
 
     for name, color, roughness in [
         ("Tonal skin", (1, 1, 1, 1), .69),
-        ("Semi-matte fingernails", (.402, .297, .255, 1), .65),
-        ("Fingernail tips", (.439, .337, .296, 1), .68)
+        ("Semi-matte fingernails", (.51, .309, .252, 1), .35),
+        ("Fingernail tips", (.622, .479, .386, 1), .43)
     ]:
         doc["materials"].append({"name": name, "pbrMetallicRoughness": {
             "baseColorFactor": color, "metallicFactor": 0.0, "roughnessFactor": roughness}})
@@ -355,11 +396,15 @@ def write_hand_glb(filename, left=False):
         if joint < 0:
             rgba = np.array([color_skin(*v.co) for v in source.vertices])
             rgba = np.clip(np.round(rgba * 255), 0, 255).astype(np.uint8)
+            # Rest-space coordinates stay glued to the skin as the fingers flex.
+            uvs = points[:, [0, 2]] + points[:, 1:2] * np.array([.59, .43])
+            attrs["TEXCOORD_0"] = accessor((uvs * 17 + 3).astype("<f4"), "VEC2")
             attrs["COLOR_0"] = accessor(rgba, "VEC4", 5121, normalized=True)
         for triangle in source.loop_triangles:
             material = 0 if joint < 0 else (2 if triangle.polygon_index >= tip_start else 1)
             winding = list(triangle.vertices)
             material_indices.setdefault(material, []).extend(winding[::-1] if left else winding)
+        assert len(points) <= 65535
         primitives = []
         for material, indices in material_indices.items():
             index_array = np.array(indices, dtype="<u2")

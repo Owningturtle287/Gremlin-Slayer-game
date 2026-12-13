@@ -9,7 +9,10 @@ uniform vec4 cloth_color : source_color = vec4(1.0);
 uniform float cloth_roughness = 0.87;
 uniform bool vertex_tint = false;
 
+varying vec2 cloth_uv;
+
 void vertex() {
+	cloth_uv = vec2(atan(VERTEX.y, VERTEX.x) * 28.0, -VERTEX.z * 890.0);
 	float progress = clamp(-VERTEX.z / 0.36, 0.0, 1.0);
 	const float bend_start = 0.38;
 	const float bend_end = 0.62;
@@ -41,5 +44,10 @@ void vertex() {
 
 void fragment() {
 	ALBEDO = vertex_tint ? COLOR.rgb : cloth_color.rgb;
-	ROUGHNESS = cloth_roughness;
+	// Filter the twill at grazing angles to prevent shimmer on the cuffs.
+	vec2 footprint = fwidth(cloth_uv);
+	float detail = 1.0 - smoothstep(1.0, 3.0, max(footprint.x, footprint.y));
+	float weave = cos(cloth_uv.x - cloth_uv.y) * sin(cloth_uv.y * 1.2);
+	ALBEDO *= 1.0 + 0.19 * weave * detail;
+	ROUGHNESS = cloth_roughness - 0.056 * weave * detail;
 }

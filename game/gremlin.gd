@@ -5,7 +5,11 @@ signal strike(damage: int)
 enum State { HUNT, COIL, STRIKE, RECOVER, FALL }
 enum Pace { PROWL, LOPE, RUSH }
 enum Move { CLOSE, CUT, CHECK, BURST }
-const FALL_TIME := 0.64
+const FALL_TIME := 2.56
+const FLASH_HEALTH := 300.0
+const EFFECTS = preload("res://game/flash_effects.gd")
+const ENVELOPES = preload("res://game/voice_envelopes.gd")
+const IGNITION = preload("res://art/creatures/ignition.ogg")
 
 const CREATURE_MODEL = preload("res://art/creatures/station_gremlin.glb")
 const SURFACE = preload("res://game/gremlin_surface.gdshader")
@@ -14,6 +18,13 @@ const RELIEF = preload("res://art/creatures/hide_relief.webp")
 const CALLS := [
 	preload("res://art/creatures/rasping_laugh.ogg"),
 	preload("res://art/creatures/crooked_cackle.ogg"),
+	preload("res://art/creatures/breathing.ogg"),
+	preload("res://art/creatures/blink.ogg"),
+	preload("res://art/creatures/smile.ogg"),
+	preload("res://art/creatures/behind.ogg"),
+	preload("res://art/creatures/peekaboo.ogg")
+]
+const ATTACKS := [
 	preload("res://art/creatures/throat_rattle.ogg"),
 	preload("res://art/creatures/nose_click.ogg")
 ]
@@ -84,6 +95,11 @@ var head_tilt := 0.0
 var focus: Marker3D
 var state := State.HUNT
 var age := 0.0
+var health := FLASH_HEALTH
+var effects: EFFECTS
+var hit_reaction := 0.0
+var hit_side := 1.0
+var call_index := -1
 var death_time := 0.0
 var fall_origin := Vector3.ZERO
 var fall_side := 1.0
@@ -246,7 +262,7 @@ func set_active(enabled: bool) -> void:
 func set_volume(level: float) -> void:
 	var gain := linear_to_db(maxf(level, 0.0001))
 	voice.volume_db = gain - 5.5
-	claws.volume_db = gain - 19.0
+	claws.volume_db = gain - (6.0 if state == State.FALL else 19.0)
 
 
 func _physics_process(delta: float) -> void:
@@ -254,7 +270,11 @@ func _physics_process(delta: float) -> void:
 	age += delta
 	if state == State.FALL:
 		update_fall(delta)
+		effects.advance(delta, self)
 		return
+	if effects:
+		effects.advance(delta, self)
+	hit_reaction *= exp(-10.0 * delta)
 	var toward := observer.global_position - global_position
 	toward.y = 0.0
 	var distance := toward.length()
@@ -270,8 +290,35 @@ func _physics_process(delta: float) -> void:
 	pose_delay = 0.0
 
 
+func ensure_effects() -> void:
+	if not effects:
+		effects = EFFECTS.new()
+		add_child(effects)
+
+
+func receive_flash(damage: float, point: Vector3) -> bool:
+	if state == State.FALL or damage <= 0.0:
+		return false
+	health = maxf(0.0, health - damage)
+	ensure_effects()
+	effects.hit(point, damage)
+	if health <= 0.0:
+		collapse()
+		return true
+	# Briefly recoil without resetting the strike clock or steering the lunge.
+	hit_side = signf(to_local(point).x)
+	hit_reaction = clampf(damage / 100.0, 0.15, 1.0)
+	blink = 0.13
+	return false
+
+
 func collapse() -> void:
+	if state == State.FALL:
+		return
+	health = 0.0
 	state = State.FALL
+	ensure_effects()
+	effects.ignite(self, observer.equipment.reduced_flash)
 	fall_origin = pelvis.position
 	fall_side = lead if absf(turn_lean) < 0.2 else signf(turn_lean)
 	# Carry some of the last stride into the reaction without moving the hull.
@@ -280,18 +327,28 @@ func collapse() -> void:
 	focus.remove_from_group("photo_focus_targets")
 	voice.stop()
 	claws.stop()
+	claws.stream = IGNITION
+	claws.pitch_scale = random.randf_range(0.93, 1.06)
+	claws.volume_db = voice.volume_db - 0.5
+	if DisplayServer.get_name() != "headless":
+		claws.play()
 	velocity = Vector3.ZERO
 
 
 func update_fall(delta: float) -> void:
 	death_time += delta
+	if death_time >= 1.78:
+		model.hide()
+		return
+	if death_time > 0.94:
+		return
 	var drop := smoothstep(0.03, 0.39, death_time)
 	var impact := sin(PI * smoothstep(0.32, 0.47, death_time))
 	var flinch := sin(PI * smoothstep(0.0, 0.26, death_time))
 	var blend := 1.0 - exp(-15.0 * delta)
 	pelvis.position = fall_origin + fall_drift * smoothstep(0.0, 0.42, death_time)
 	pelvis.position.y = lerpf(fall_origin.y, 0.145, drop) + 0.054 * flinch + 0.028 * impact
-	pelvis.rotation.x = -1.47 * drop
+	pelvis.rotation.x = -1.47 * drop - 0.13 * flinch + 0.11 * impact
 	pelvis.rotation.z = lerpf(pelvis.rotation.z, fall_side * 0.47 * drop, blend)
 	chest.rotation = chest.rotation.lerp(Vector3(0.03 - 0.33 * flinch, fall_side * 0.25, 0.0), blend)
 	head.rotation = head.rotation.lerp(Vector3(0.14 - 0.39 * flinch + 0.19 * impact, fall_side * 0.31, 0.0), blend)
@@ -309,7 +366,6 @@ func update_fall(delta: float) -> void:
 		hands[i].quaternion = hands[i].quaternion.slerp(Quaternion.IDENTITY, blend)
 		legs[i].thigh.rotation.x = lerp_angle(legs[i].thigh.rotation.x, -0.05 - 0.66 * kick, blend)
 		legs[i].shin.rotation.x = lerp_angle(legs[i].shin.rotation.x, 0.17 + 0.5 * kick, blend)
-	model.scale = Vector3.ONE * maxf(0.001, 1.0 - smoothstep(0.4, FALL_TIME, death_time))
 
 
 func choose_move(distance: float) -> void:
@@ -397,7 +453,8 @@ func update_hunt(toward: Vector3, distance: float, delta: float) -> void:
 					dealt = false
 					intent = Vector3.ZERO
 					acceleration = 28.0
-					voice.stream = CALLS[2 if leap else 3]
+					call_index = -1
+					voice.stream = ATTACKS[0 if leap else 1]
 					voice.pitch_scale = random.randf_range(1.04, 1.22)
 					if DisplayServer.get_name() != "headless":
 						voice.play()
@@ -475,8 +532,17 @@ func update_voice(distance: float, delta: float) -> void:
 	call_delay -= delta
 	if call_delay > 0.0 or voice.playing:
 		return
-	voice.stream = CALLS[0] if elapsed < 4.5 else CALLS[random.randi_range(0, CALLS.size() - 1)]
-	voice.pitch_scale = random.randf_range(0.88, 1.10)
+	# Give speech space in a crowd. Attack cues still take priority.
+	for other in pack:
+		if other != self and other.voice.playing and other.call_index >= 0:
+			call_delay = random.randf_range(0.5, 1.6)
+			return
+	var pick := random.randi_range(0, 1) if random.randf() < 0.46 else random.randi_range(2, CALLS.size() - 1)
+	if pick == call_index:
+		pick = (pick + 1) % CALLS.size()
+	call_index = pick
+	voice.stream = CALLS[pick]
+	voice.pitch_scale = random.randf_range(0.94, 1.08)
 	if DisplayServer.get_name() != "headless":
 		voice.play()
 	call_delay = random.randf_range(6.8, 12.7)
@@ -492,7 +558,14 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 	var vocal := 0.0
 	if voice.playing:
 		var voice_age := voice.get_playback_position()
-		vocal = pow(maxf(0.0, sin((voice_age + 0.014) * (29.0 if voice.stream in [CALLS[0], CALLS[1]] else 11.0))), 0.72)
+		if call_index >= 0:
+			var keys: String = ENVELOPES.KEYS[call_index]
+			var frame := voice_age * 25.0
+			var i := floori(frame)
+			if i >= 0 and i + 1 < keys.length():
+				vocal = (lerpf(keys.unicode_at(i), keys.unicode_at(i + 1), frame - i) - 48.0) / 9.0
+		else:
+			vocal = pow(maxf(0.0, sin((voice_age + 0.014) * 11.0)), 0.72)
 	look_time -= delta
 	if look_time <= 0.0:
 		look_time = random.randf_range(0.32, 1.58)
@@ -523,6 +596,9 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 		head_tilt * (0.66 + curiosity) + 0.12 * sway + twist * 0.24 + 0.075 * turn_lean)
 	jaw.rotation.x = 0.043 + 0.017 * inhale + vocal * 0.27 + windup * 0.21 + extension * 0.45
 	jaw.rotation.x += on_hands * (0.12 + 0.042 * load) + 0.06 * landing
+	chest.rotation.x -= 0.17 * hit_reaction
+	head.rotation += Vector3(-0.25, -0.19 * hit_side, 0.13 * hit_side) * hit_reaction
+	jaw.rotation.x += 0.18 * hit_reaction
 	blink_delay -= delta
 	if blink_delay <= 0.0:
 		blink = 0.16

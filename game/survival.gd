@@ -4,6 +4,7 @@ signal finished(won: bool)
 signal hurt(direction: float)
 signal eliminated
 
+const PROFILE = preload("res://game/flash_profile.gd")
 const GREMLIN = preload("res://game/gremlin.gd")
 const GOAL := 100
 const OPENING := Vector3(0.0, 0.0, -10.8)
@@ -44,7 +45,7 @@ func set_active(enabled: bool) -> void:
 	for enemy in living:
 		enemy.set_active(active)
 	for enemy in dying:
-		enemy.set_active(active)
+		enemy.set_active(active or over)
 
 
 func interval() -> float:
@@ -91,6 +92,10 @@ func choose_entry() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	for i in range(dying.size() - 1, -1, -1):
+		if dying[i].death_time >= GREMLIN.FALL_TIME:
+			dying[i].queue_free()
+			dying.remove_at(i)
 	if not active:
 		return
 	grace = maxf(0.0, grace - delta)
@@ -105,65 +110,44 @@ func _physics_process(delta: float) -> void:
 	var limit := 3 + floori(kills * 0.08)
 	if until_spawn <= 0.0 and living.size() < mini(limit, GOAL - kills):
 		choose_entry()
-	for i in range(dying.size() - 1, -1, -1):
-		if dying[i].death_time >= GREMLIN.FALL_TIME:
-			dying[i].queue_free()
-			dying.remove_at(i)
 
 
-# Freeze the aim and target points on the exposure frame. Query the physics
-# space on the next tick, after the sensor has rendered the living subject.
-func frame_shot(eye: Transform3D, lens: Transform3D, tracking: Node3D) -> void:
+# Autofocus can confirm a subject but never enlarges the reticle or the damage.
+func frame_shot(eye: Transform3D, lens: Transform3D, _tracking: Node3D) -> void:
 	if not active:
 		return
-	var candidates: Array[Dictionary] = []
+	var rig: Node = player.equipment
+	var aimed: bool = rig.aiming
+	var camera: Camera3D = rig.sensor if aimed else player.camera
+	var profile := PROFILE.new(lens if aimed else eye, camera.fov, aimed, rig.sight_shift)
 	for enemy in living:
-		var target: Vector3 = enemy.focus.global_position
-		var chest: Vector3 = enemy.chest.to_global(Vector3(0, 0.19, 0.07))
-		var best := INF
-		var point := Vector3.ZERO
-		for sample: Vector3 in [target, chest, enemy.pelvis.global_position]:
-			var relative := sample - eye.origin
-			var depth := -eye.basis.z.dot(relative)
-			if depth <= 0.05 or depth > 25.0:
-				continue
-			var error := (relative + eye.basis.z * depth).length()
-			var radius := 0.24 + depth * (0.041 if player.mobile_mode else 0.024)
-			if tracking == enemy.focus:
-				radius += depth * 0.05
-			if error > radius:
-				continue
-			var score := error / radius + depth * 0.022
-			if score < best:
-				best = score
-				point = sample
-		if best < INF:
-			candidates.append({"enemy": enemy, "point": point, "score": best})
-	pending.append({"origin": eye.origin, "lens": lens.origin, "targets": candidates})
+		profile.sample(enemy)
+	profile.targets.sort_custom(PROFILE.nearer)
+	pending.append({"origin": eye.origin, "lens": lens.origin, "targets": profile.targets})
 
 
 func resolve(shot: Dictionary) -> void:
-	var best := INF
-	var victim: GREMLIN
-	for candidate in shot.targets:
-		if candidate.score >= best or not living.has(candidate.enemy):
-			continue
-		if not clear_line(shot.origin, candidate.point) or not clear_line(shot.origin, shot.lens):
-			continue
-		if not clear_line(shot.lens, candidate.point):
-			continue
-		victim = candidate.enemy
-		best = candidate.score
-	if not victim:
+	if shot.origin != shot.lens and not clear_line(shot.origin, shot.lens):
 		return
-	living.erase(victim)
-	dying.append(victim)
-	victim.collapse()
-	kills += 1
-	eliminated.emit()
-	until_spawn = minf(until_spawn, interval())
-	if kills == GOAL:
-		end(true)
+	# Only the nearest visible region can absorb the exposure. Overlapping
+	# joints and multiple targets cannot multiply the same flash.
+	for candidate in shot.targets:
+		var victim: GREMLIN = candidate.enemy
+		if not living.has(victim) or not clear_line(shot.origin, candidate.point):
+			continue
+		if shot.origin != shot.lens and not clear_line(shot.lens, candidate.point):
+			continue
+		if not victim.receive_flash(candidate.damage, candidate.point):
+			return
+		living.erase(victim)
+		dying.append(victim)
+		kills += 1
+		player.equipment.confirmation = 0.18
+		eliminated.emit()
+		until_spawn = minf(until_spawn, interval())
+		if kills == GOAL:
+			end(true)
+		return
 
 
 func clear_line(from: Vector3, to: Vector3) -> bool:

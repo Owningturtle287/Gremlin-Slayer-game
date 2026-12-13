@@ -46,13 +46,13 @@ func run() -> void:
 	var eye: Transform3D = game.player.camera.global_transform
 	session.frame_shot(eye.looking_at(eye.origin + Vector3.RIGHT), eye, null)
 	await physics_frame
-	check(session.kills == 0, "an off-axis exposure misses")
+	check(session.kills == 0 and first.health == 300.0, "an off-axis exposure misses")
 	first.position = Vector3(8, 0, -15)
 	first.path_delay = 0.0
 	var aimed := eye.looking_at(first.focus.global_position)
 	session.frame_shot(aimed, aimed, null)
 	await physics_frame
-	check(session.kills == 0, "junction wall occludes an otherwise aligned subject")
+	check(session.kills == 0 and first.health == 300.0, "junction wall occludes an otherwise aligned subject")
 	# Force a route around the blind corner, then let the pack attack freely.
 	var saw_windup := false
 	var saw_strike := false
@@ -79,7 +79,8 @@ func run() -> void:
 	var swaps := 0
 	# Play the whole round through actual input, motion, reloads, occlusion
 	# and the regular spawn clock. Never write the kill count.
-	for tick in 20000:
+	rig.toggle_drive()
+	for tick in 24000:
 		await physics_frame
 		if session.over:
 			break
@@ -109,8 +110,11 @@ func run() -> void:
 			game.handle_command("shutter_up")
 	print("Round: ", session.kills, " kills, ", rig.exposures_taken, " shots, ", swaps, " swaps, peak ", max_pack)
 	check(session.kills == 100 and game.screen == "victory", "victory occurs at the 100th kill")
-	check(swaps >= 3 and rig.exposures_taken >= 100, "winning requires multiple card changes")
+	check(swaps >= 6 and rig.exposures_taken >= 200, "winning requires multiple card changes")
 	check(session.living.is_empty() and not session.active, "no enemies or continued spawning after victory")
+	for i in 160:
+		await physics_frame
+	check(session.dying.is_empty() and session.kills == 100, "the last body burns away after victory")
 	game.handle_command("gallery")
 	game.handle_command("close_gallery")
 	check(game.screen == "victory" and game.interface.result.text.begins_with("100 / 100"), "gallery returns to the final result")

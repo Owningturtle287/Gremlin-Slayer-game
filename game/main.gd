@@ -212,6 +212,7 @@ func deploy() -> void:
 	round_state.begin(player, station, prefs.volume)
 	round_state.finished.connect(finish_round)
 	round_state.hurt.connect(on_hurt)
+	player.equipment.sight_changed.connect(interface.reticle.refresh)
 	round_state.eliminated.connect(interface.confirm_kill)
 	interface.reset_survival()
 	apply_preferences()
@@ -361,7 +362,7 @@ func apply_preferences() -> void:
 	audio.set_level(prefs.volume)
 	if is_instance_valid(round_state):
 		round_state.volume = prefs.volume
-		for gremlin in round_state.living:
+		for gremlin in round_state.living + round_state.dying:
 			gremlin.set_volume(prefs.volume)
 	if is_instance_valid(player):
 		player.sensitivity = prefs.sensitivity

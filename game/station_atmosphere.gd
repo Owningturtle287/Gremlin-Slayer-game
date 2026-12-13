@@ -23,6 +23,10 @@ func _ready() -> void:
 	add_damp(Vector3(0.72, 0.012, -3.12), Vector2(1.5, 3.1), Vector2(2.7, 3.5))
 	add_damp(Vector3(-1.45, 0.013, -7.35), Vector2(2.22, 2.52), Vector2(7.2, 1.5))
 	add_damp(Vector3(1.12, 0.013, -12.73), Vector2(3.7, 1.82), Vector2(9.5, 0.5))
+	# Leaks beneath the pump manifold and the two medical airlocks.
+	for puddle in [Vector3(-15.75,.014,-52.6), Vector3(-17.0,.013,-57.8),
+			Vector3(15.74,.014,-36.1), Vector3(.20,.013,-75.8)]:
+		add_damp(puddle, Vector2(2.5, 2.2), Vector2(puddle.x, puddle.z))
 	add_dust(Vector3(0.0, 2.0, -2.7), Vector3(3.2, 1.2, 5.8), 38)
 	add_dust(Vector3(0.1, 2.0, -14.6), Vector3(6.2, 1.1, 3.7), 26)
 
@@ -114,6 +118,7 @@ func add_damp(pos: Vector3, extent: Vector2, variation: Vector2) -> void:
 	material.set_shader_parameter("variation", variation)
 	var surface := part(self, patch, material, pos)
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	surface.visibility_range_end = 21.0
 
 
 func add_dust(pos: Vector3, span: Vector3, count: int) -> void:

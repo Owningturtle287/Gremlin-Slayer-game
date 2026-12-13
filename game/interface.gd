@@ -4,6 +4,9 @@ signal command(action: String)
 signal menu_press(action: String)
 signal preference(key: String, value: Variant)
 
+const GRAPHICS = preload("res://game/graphics.gd")
+const PLAN = preload("res://game/facility.gd")
+const FLOOR_PLAN = preload("res://game/floor_plan.gd")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const MEDIUM = preload("res://art/fonts/BarlowCondensed-Medium.ttf")
 const MENU_SHADER = preload("res://game/menu_grade.gdshader")
@@ -31,6 +34,7 @@ var item_status: Label
 var compass: Label
 var focus_status: Label
 var fps: Label
+var sample_at := 0
 var count: Label
 var focused: Button
 var content: Label
@@ -42,6 +46,10 @@ var photo_view: TextureRect
 var photo_status: Label
 var result: Label
 var score: Label
+var objective: Label
+var pointer: Polygon2D
+var gpu := GRAPHICS.report()
+var sync_label: Label
 var pulse: ColorRect
 var health_meter: ProgressBar
 var damage_tween: Tween
@@ -65,7 +73,7 @@ func _ready() -> void:
 	portrait.hide()
 
 
-func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobile: bool, web: bool) -> void:
+func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobile: bool, web: bool, rescue := false, session: Node = null) -> void:
 	remove_menu()
 	menu = Control.new()
 	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -99,6 +107,11 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 	var anchor := Vector2(0, 0.5)
 	place(menu_content, column, anchor, Vector2(60, -226), Vector2(435, 0))
 	focused = null
+	var mode_name := "SAVIOR" if rescue else "BASIC SURVIVAL 100"
+	if screen == "pause" or screen == "lobby":
+		var plan := FLOOR_PLAN.new()
+		plan.setup(session)
+		place(menu_content, plan, Vector2(.73,.5), Vector2(-198,-284), Vector2(396,568))
 	match screen:
 		"main":
 			kicker("FIRST-PERSON SURVIVAL")
@@ -111,6 +124,10 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			button(column, "PLAY", "platform", true)
 			button(column, "SETTINGS", "settings")
 			button(column, "EXIT GAME", "quit")
+			var adapter := label(gpu["class"] + "   /   " + gpu.name, 18, AMBER if gpu.warn else MUTED, BOLD)
+			adapter.clip_text = true
+			adapter.tooltip_text = gpu.hint
+			place(menu_content,adapter,Vector2(0,1),Vector2(60,-57),Vector2(670,26))
 		"platform":
 			kicker("PLAY")
 			title("SELECT PLATFORM")
@@ -128,22 +145,24 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			spacer(18)
 			if screen == "lobby":
 				button(column, "BASIC SURVIVAL 100", "launch", true)
-				column.add_child(label("Line up the + for full flash power.", 22, INK))
-				column.add_child(label("Perfect hits   ·   Head 2   /   Chest 3   /   Limbs 6", 20, MUTED))
-				column.add_child(label("Rapid flashes in Auto. Adjust in Settings.", 19, AMBER))
-				spacer(12)
+				column.add_child(label("Survive 100 kills. Aim the + for full flash power.", 20, MUTED))
+				spacer(6)
+				button(column, "SAVIOR", "savior")
+				column.add_child(label("Reach the nursery. Approach the cot to pick up\nthe baby, then return to the entry lock.", 21, INK))
+				column.add_child(label("Auto produces rapid flashes. Adjust in Settings.", 18, AMBER))
 				button(column, "CHANGE PLATFORM", "platform")
 			else:
-				column.add_child(label("BASIC SURVIVAL 100", 29, INK, BOLD))
+				column.add_child(label(mode_name, 29, INK, BOLD))
 				count = label("10", 110, AMBER, BOLD)
 				column.add_child(count)
-				column.add_child(label("DEPLOYING TO RELAY STATION 07", 22, MUTED))
+				column.add_child(label("FIND THE BABY   /   RETURN TO ENTRY" if rescue else "DEPLOYING TO RELAY STATION 07", 22, MUTED))
 				spacer(10)
 				button(column, "CANCEL", "lobby")
 		"settings":
-			kicker("GREMLIN SLAYER")
+			column.offset_top = -273
+			column.add_theme_constant_override("separation",6)
 			title("SETTINGS")
-			spacer(8)
+			graphics_panel()
 			if not native_mobile and not web:
 				var values: Array[String] = []
 				for resolution in RESOLUTIONS:
@@ -151,6 +170,9 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 				options("Window resolution", "resolution", values, prefs.resolution, prefs.window != 0)
 				options("Window mode", "window", ["Windowed", "Fullscreen"], prefs.window)
 			options("Graphics", "quality", ["Performance", "Balanced", "High"], prefs.quality)
+			if not native_mobile and not web:
+				options("VSync", "vsync", ["Off", "On"], prefs.vsync)
+			options("Live LCD", "feed", ["Auto", "Native HD", "Economy"], prefs.feed)
 			slider("Look sensitivity", "sensitivity", 0.3, 2.5, prefs.sensitivity)
 			slider("Master volume", "volume", 0.0, 1.0, prefs.volume)
 			options("Camera motion", "motion", ["Reduced", "Full"], prefs.motion)
@@ -159,8 +181,8 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			spacer(6)
 			button(column, "BACK", "back")
 		"victory", "defeat":
-			kicker("BASIC SURVIVAL 100")
-			title("YOU SURVIVED" if screen == "victory" else "SIGNAL LOST")
+			kicker(mode_name)
+			title(("BABY SAFE" if rescue else "YOU SURVIVED") if screen == "victory" else "SIGNAL LOST")
 			result = label("", 23, INK, BOLD)
 			column.add_child(result)
 			spacer(26)
@@ -168,7 +190,7 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			button(column, "PHOTOGRAPHS", "gallery")
 			button(column, "MAIN MENU", "main")
 		"pause":
-			kicker("BASIC SURVIVAL 100")
+			kicker(mode_name)
 			title("PAUSED")
 			spacer(16)
 			button(column, "RESUME", "resume", true)
@@ -205,6 +227,28 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 	set_sticks(false)
 
 
+func graphics_panel() -> void:
+	var panel := ColorRect.new()
+	panel.color = Color("#09171bea")
+	place(menu_content,panel,Vector2(.73,.5),Vector2(-218,-186),Vector2(436,372))
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation",9)
+	place(panel,stack,Vector2.ZERO,Vector2(24,20),Vector2(388,0))
+	stack.add_child(label("ACTIVE GRAPHICS   /   " + gpu.driver,17,MUTED,BOLD))
+	stack.add_child(label(gpu["class"],24,AMBER if gpu.warn else Color("#8ae2cd"),BOLD))
+	var model := label(gpu.name,24,INK,BOLD)
+	model.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(model)
+	var note := label(gpu.hint,18,INK)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(note)
+	sync_label = label("VSync   /   " + GRAPHICS.sync_text(),18,AMBER,BOLD)
+	stack.add_child(sync_label)
+	var detail := label("Auto reduces LCD render detail when FPS dips. Native HD keeps full resolution. Economy uses fewer pixels. All three refresh every frame.",18,MUTED)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(detail)
+
+
 func build_hud() -> void:
 	hud = Control.new()
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -234,7 +278,16 @@ func build_hud() -> void:
 	focus_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(hud, focus_status, Vector2(0.5, 0), Vector2(-145, 56), Vector2(290, 22))
 	fps = label("", 16, MUTED)
-	place(hud, fps, Vector2(0, 0), Vector2(37, 82), Vector2(200, 25))
+	place(hud, fps, Vector2(0, 0), Vector2(37, 82), Vector2(375, 49))
+	objective = label("",19,AMBER,BOLD)
+	objective.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	objective.add_theme_constant_override("outline_size",4)
+	place(hud, objective, Vector2(.5,0), Vector2(-213,84), Vector2(426,26))
+	pointer = Polygon2D.new()
+	pointer.color = AMBER
+	pointer.polygon = PackedVector2Array([Vector2(0,-11),Vector2(8,8),Vector2(0,4),Vector2(-8,8)])
+	objective.add_child(pointer)
+	pointer.position = Vector2(213,44)
 	reticle = SIGHT.new()
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(reticle)
@@ -287,11 +340,13 @@ func add_touch_button(parent: Control, words: String, action: String, anchor: Ve
 	return widget
 
 
-func show_gameplay(mobile: bool, show_fps: bool) -> void:
+func show_gameplay(mobile: bool, show_fps: bool, rescue := false) -> void:
+	objective.visible = rescue
 	remove_menu()
 	hud.show()
 	set_sticks(mobile)
 	fps.visible = show_fps
+	sample_at = 0
 	content.text = "" if mobile else "CLICK  SHOOT    ·    RIGHT CLICK  AIM    ·    R  RELOAD    ·    B  DRIVE"
 
 
@@ -312,8 +367,36 @@ func update_gameplay(heading: float, equipment: Node3D, diagnostic: bool) -> voi
 	focus_status.visible = equipment.aiming
 	focus_status.text = "AF-C  /  TRACKING" if equipment.focus_locked else "AF-C  /  SEARCHING"
 	focus_status.add_theme_color_override("font_color", Color("#99e7c2") if equipment.focus_locked else MUTED)
-	if diagnostic:
-		fps.text = "%d FPS" % Engine.get_frames_per_second()
+	if diagnostic and Time.get_ticks_msec() >= sample_at:
+		sample_at = Time.get_ticks_msec() + 350
+		var text := "%d FPS   /   %s   /   LCD %d%%" % [Engine.get_frames_per_second(), gpu["class"],
+			roundi(equipment.sensor_view.scaling_3d_scale * 100.0)]
+		if timing_supported() and not equipment.reloading:
+			var main_ms := RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+			var feed_ms := RenderingServer.viewport_get_measured_render_time_gpu(equipment.sensor_view.get_viewport_rid())
+			if main_ms > 0 and feed_ms > 0:
+				text += "\nGPU TIME    /    VIEW %.1f ms    ·    LCD %.1f ms" % [main_ms, feed_ms]
+		fps.text = text
+
+
+func timing_supported() -> bool:
+	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+func measure_views(feed: SubViewport, enabled: bool) -> void:
+	if timing_supported():
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), enabled)
+		RenderingServer.viewport_set_measure_render_time(feed.get_viewport_rid(), enabled)
+
+
+func update_mission(session: Node) -> void:
+	var mission: Node = session.mission
+	var player: Node3D = session.player
+	var loc := player.global_position
+	var direction: Vector3 = Basis(Vector3.UP,-player.heading) * (mission.waypoint-loc)
+	pointer.rotation = atan2(direction.x,-direction.z)
+	objective.text = "%s   /   %s   ·   %d m" % [PLAN.room(loc),
+		"BABY SECURED   ›   ENTRY" if mission.carried else "FIND BABY   ›   NURSERY", ceili(mission.distance)]
 
 
 func reset_survival() -> void:
@@ -324,12 +407,12 @@ func reset_survival() -> void:
 	update_survival(100, 0)
 
 
-func update_survival(health: int, kills: int) -> void:
+func update_survival(health: int, kills: int, rescue := false) -> void:
 	if int(health_meter.value) != health:
 		health_meter.value = health
 		var fill := health_meter.get_theme_stylebox("fill") as StyleBoxFlat
 		fill.bg_color = Color("#ee644c") if health <= 35 else AMBER
-	score.text = "%03d / 100    ·    %d HP" % [kills, health]
+	score.text = "SAVIOR    ·    %d HP" % health if rescue else "%03d / 100    ·    %d HP" % [kills, health]
 
 
 func show_hit(side: float) -> void:
@@ -397,6 +480,7 @@ func set_fade(strength: float) -> void:
 
 
 func remove_menu() -> void:
+	sync_label = null
 	if is_instance_valid(menu):
 		menu.hide()
 		menu.queue_free()

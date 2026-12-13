@@ -37,6 +37,8 @@ var budget_delay := 0.0
 var static_parts := 0
 var batch_count := 0
 var bounce_gain := 1.0
+var facility = preload("res://game/facility.gd").new()
+var section := -1
 var paths = preload("res://game/station_paths.gd").new()
 
 
@@ -55,6 +57,7 @@ func _ready() -> void:
 	make_environment()
 	build_corridor()
 	build_crossroads()
+	facility.build(self)
 	commit_station()
 	build_inspection_carriage()
 	atmosphere = STATION_ATMOSPHERE.new()
@@ -139,7 +142,12 @@ func update_shadow_budget() -> void:
 	if eye.distance_squared_to(last_eye) < 0.36:
 		return
 	last_eye = eye
-	var ranked := key_lights.duplicate()
+	var ranked: Array[SpotLight3D] = []
+	for light in key_lights:
+		if light.position.distance_squared_to(eye) < 144.0:
+			ranked.append(light)
+		elif light.shadow_enabled:
+			light.shadow_enabled = false
 	# A small preference for resident shadow maps prevents thrashing when
 	# crossing the midpoint between two overhead fixtures.
 	ranked.sort_custom(func(a: SpotLight3D, b: SpotLight3D) -> bool:
@@ -148,7 +156,7 @@ func update_shadow_budget() -> void:
 		return da < db)
 	for i in ranked.size():
 		var light: SpotLight3D = ranked[i]
-		light.shadow_enabled = i < shadow_budget and light.position.distance_squared_to(eye) < 144.0
+		light.shadow_enabled = i < shadow_budget
 
 
 func add_reflections(pos: Vector3, bounds: Vector3) -> void:
@@ -240,12 +248,16 @@ func checkpoint() -> void:
 func build_crossroads() -> void:
 	box(Vector3(0, -0.17, -16.03), Vector3(19.6, 0.34, 10.0), floor_material, true)
 	box(Vector3(0, 3.85, -16.03), Vector3(19.6, 0.3, 10.0), wall, true)
-	box(Vector3(0, 1.85, -20.9), Vector3(19.6, 3.7, 0.25), wall, true)
+	for side in [-1.0, 1.0]:
+		box(Vector3(side*5.9, 1.85, -20.9), Vector3(7.8, 3.7, .25), wall, true)
 	box(Vector3(-6.78, 1.85, -11.15), Vector3(6.05, 3.7, 0.25), wall, true)
 	box(Vector3(6.78, 1.85, -11.15), Vector3(6.05, 3.7, 0.25), wall, true)
 	wall_run(-9.65, -11.15, -20.9, -1.0)
 	wall_run(9.65, -11.15, -20.9, 1.0)
-	door(Vector3(0, 0, -20.72), 0.0, "RELAY VAULT")
+	facility.station = self
+	facility.frame(Vector3(0,0,-20.9), false)
+	facility.signboard(Vector3(0,0,-20.9), 0.0, "RECEPTION", "ENTRY LOCK")
+	facility.station = null
 	door(Vector3(-9.48, 0, -16.42), -PI / 2, "SERVICE LIFT")
 	door(Vector3(9.48, 0, -16.42), PI / 2, "PUMP ROOM")
 	for x in [-7.2, -3.7, 3.7, 7.2]:
@@ -328,6 +340,9 @@ func fixture(pos: Vector3, alarm: bool) -> void:
 	light.light_indirect_energy = 0.62
 	light.omni_range = 5.1 if alarm else 6.2
 	light.omni_attenuation = 1.35
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 13.0
+	light.distance_fade_length = 5.0
 	add_child(light)
 	if is_equal_approx(pos.z, -0.2) or is_equal_approx(pos.z, -10.68):
 		fixtures.append(light)
@@ -346,7 +361,8 @@ func world_sign(pos: Vector3, yaw: float, words: String, size: int) -> void:
 	label.outline_size = 0
 	label.pixel_size = 0.0031
 	label.modulate = Color("#b8bbb0")
-	label.shaded = true
+	label.shaded = false
+	label.visibility_range_end = 21.0
 	add_child(label)
 
 
@@ -409,6 +425,15 @@ func box(pos: Vector3, size: Vector3, material: Material, solid := false, yaw :=
 	submit_part(meshes[key], material, pose)
 	if solid:
 		paths.mark(pos, size, yaw)
+		if size.y >= 3.5 and maxf(size.x, size.z) >= 3.0:
+			# Reuse structural wall dimensions for CPU visibility tests in
+			# both views. Doorways remain open in the occlusion model.
+			var occluder := OccluderInstance3D.new()
+			var slab := BoxOccluder3D.new()
+			slab.size = size * .98
+			occluder.occluder = slab
+			occluder.transform = pose
+			add_child(occluder)
 		var body := StaticBody3D.new()
 		var albedo: Color = material.albedo_color.srgb_to_linear()
 		body.set_meta("diffuse", Vector3(albedo.r, albedo.g, albedo.b) * (1.0 - material.metallic))
@@ -445,7 +470,9 @@ func submit_part(mesh: Mesh, material: StandardMaterial3D, pose: Transform3D) ->
 		geometry_parent.add_child(moving)
 		return
 	# Keep room bounds small enough for frustum culling and local lighting.
-	var sector := 0 if pose.origin.z > -11.0 else (1 if pose.origin.x < -2.0 else (2 if pose.origin.x < 2.0 else 3))
+	var sector := section
+	if sector < 0:
+		sector = 0 if pose.origin.z > -11.0 else (1 if pose.origin.x < -2.0 else (2 if pose.origin.x < 2.0 else 3))
 	if not batches.has(material):
 		batches[material] = {}
 	if not batches[material].has(sector):
@@ -475,6 +502,7 @@ func commit_station() -> void:
 			visual.mesh = builder.commit()
 			visual.material_override = material
 			visual.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+			visual.visibility_range_end = 42.0
 			add_child(visual)
 			batch_count += 1
 	batches.clear()

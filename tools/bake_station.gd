@@ -4,7 +4,10 @@ extends SceneTree
 # the same spherical Fibonacci sample set, so adjacent probes vary smoothly.
 const STATION = preload("res://game/station.gd")
 const RAYS := 96
-var lights: Array[Light3D] = []
+const PATHS = preload("res://game/station_paths.gd")
+const COLS := 64
+const ROWS := 124
+var nearby := {}
 var directions: Array[Vector3] = []
 var space: PhysicsDirectSpaceState3D
 var query := PhysicsRayQueryParameters3D.new()
@@ -18,22 +21,33 @@ func run() -> void:
 	var station := STATION.new()
 	root.add_child(station)
 	station.set_process(false)
+	if station.static_parts < 1000 or station.key_lights.size() < 40:
+		push_error("Incomplete building")
+		quit(1)
+		return
 	await physics_frame
 	await physics_frame
 	space = station.get_world_3d().direct_space_state
 	for node in station.get_children():
 		if node is Light3D:
-			lights.append(node)
+			# Index lights once, so each bounce only visits adjacent fixtures.
+			var cell := Vector2i(floori(node.position.x / 8.0), floori(node.position.z / 8.0))
+			for x in range(-1,2):
+				for z in range(-1,2):
+					var id := cell+Vector2i(x,z)
+					if not nearby.has(id):
+						nearby[id] = []
+					nearby[id].append(node)
 	for i in RAYS:
 		var y := 1.0 - (2.0 * i + 1.0) / RAYS
 		var radius := sqrt(1.0 - y * y)
 		directions.append(Vector3(cos(i * 2.399963) * radius, y, sin(i * 2.399963) * radius))
-	var atlas := Image.create(40 * 8, 54, false, Image.FORMAT_RGB8)
+	var atlas := Image.create(COLS * 8, ROWS, false, Image.FORMAT_RGB8)
 	for layer in 8:
-		for row in 54:
-			for col in 40:
-				var point := Vector3(-9.75 + 0.5 * col, 0.15 + 0.48 * layer, -20.75 + 0.5 * row)
-				if point.z > -11.0 and absf(point.x) > 3.6:
+		for row in ROWS:
+			for col in COLS:
+				var point := Vector3(-25.2 + 0.8 * col, 0.15 + 0.48 * layer, -92.4 + 0.8 * row)
+				if not PATHS.inside(Vector2(point.x,point.z)):
 					continue
 				var radiance := Vector3.ZERO
 				for direction in directions:
@@ -44,7 +58,7 @@ func run() -> void:
 						radiance += bounce(hit)
 				radiance /= RAYS
 				# Square root encoding preserves very dim corners in RGB8.
-				atlas.set_pixel(col + 40 * layer, row, Color(sqrt(radiance.x), sqrt(radiance.y), sqrt(radiance.z)))
+				atlas.set_pixel(col + COLS * layer, row, Color(sqrt(radiance.x), sqrt(radiance.y), sqrt(radiance.z)))
 		print("Baked layer ", layer + 1)
 	var result := atlas.save_png("res://art/station_bounce.png")
 	quit(0 if result == OK else 1)
@@ -55,7 +69,8 @@ func bounce(hit: Dictionary) -> Vector3:
 	var start: Vector3 = hit.position + normal * 0.015
 	var albedo: Vector3 = hit.collider.get_meta("diffuse", Vector3(0.1, 0.1, 0.1))
 	var incident := Vector3.ZERO
-	for light in lights:
+	var cell := Vector2i(floori(start.x/8.0), floori(start.z/8.0))
+	for light: Light3D in nearby.get(cell, []):
 		var offset := light.position - start
 		var range_m := (light as OmniLight3D).omni_range if light is OmniLight3D else (light as SpotLight3D).spot_range
 		if offset.length_squared() > range_m * range_m:

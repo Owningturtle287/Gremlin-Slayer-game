@@ -27,6 +27,12 @@ var flash_spill: OmniLight3D
 var dropped_cards: Array[RigidBody3D] = []
 var dynamic_shadows := false
 var quality := 1
+enum Feed { AUTO, HD, ECONOMY }
+const SCALES := [1.0, .75, .50]
+var feed_mode := Feed.AUTO
+var feed_step := 0
+var slow_time := 0.0
+var fast_time := 0.0
 var photo_pending := false
 var render_preview := true
 var reduced_flash := false
@@ -67,6 +73,7 @@ func _ready() -> void:
 	sensor_view.mesh_lod_threshold = 3.5
 	sensor_view.positional_shadow_atlas_size = 0
 	sensor_view.gui_disable_input = true
+	sensor_view.use_occlusion_culling = true
 	sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(sensor_view)
 	sensor = Camera3D.new()
@@ -177,6 +184,7 @@ func framing_pitch(fov: float) -> float:
 
 
 func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> void:
+	update_budget(delta)
 	var was_aiming := aiming
 	aiming = aim_requested and not reloading
 	if was_aiming != aiming:
@@ -312,6 +320,34 @@ func try_capture() -> void:
 	sound.emit("shutter_burst" if automatic else "shutter")
 	if remaining == 0:
 		show_notice("SD CARD FULL")
+
+
+func configure_feed(mode: int) -> void:
+	if mode == feed_mode:
+		return
+	feed_mode = mode
+	apply_scale(2 if mode == Feed.ECONOMY else 0)
+
+
+func apply_scale(step: int) -> void:
+	feed_step = step
+	slow_time = 0.0
+	fast_time = 0.0
+	sensor_view.scaling_3d_scale = SCALES[step]
+
+
+func update_budget(delta: float) -> void:
+	# Keep every LCD frame and the reticle native. Only scale the second
+	# 3D pass, never the player view. A brief hitch can't change settings.
+	if feed_mode != Feed.AUTO or photo_pending or reloading:
+		return
+	var threshold := 50.0 if feed_step == 0 else 40.0
+	slow_time = maxf(0.0, slow_time + minf(delta,.05) * (1.0 if delta > 1.0/threshold else -2.0))
+	fast_time = maxf(0.0, fast_time + minf(delta,.05) * (1.0 if delta < 1.0/56.0 else -3.0))
+	if feed_step < 2 and slow_time > 1.15:
+		apply_scale(feed_step + 1)
+	elif feed_step > 0 and fast_time > 6.0:
+		apply_scale(feed_step - 1)
 
 
 func update_sensor() -> void:

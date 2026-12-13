@@ -63,6 +63,7 @@ var maneuver := Move.CLOSE
 var move_time := 0.0
 var cut_side := 1.0
 var lead := 1.0
+var intercept := false
 var trigger_range := 1.0
 var preparation := 0.4
 var recovery := 0.7
@@ -484,11 +485,16 @@ func update_hunt(toward: Vector3, distance: float, delta: float) -> void:
 			var travel := waypoint - position
 			if travel.length_squared() < 0.073:
 				path_delay = 0.0
-			heading = travel.normalized() if distance > 1.35 else axis
+			heading = travel.normalized() if distance > 1.35 or not station.paths.clear_to(position, observer.global_position) else axis
 			intent = pursuit(heading, distance, delta)
 			if maneuver == Move.CUT:
 				heading = heading.lerp(intent.normalized(), 0.46)
-			if distance < trigger_range:
+			# Commit earlier when a runner is bearing down on us. The line
+			# is fixed during the windup, so a sidestep still avoids the leap.
+			var reach := trigger_range
+			if intercept:
+				reach = maxf(reach, 1.6 + maxf(0.0, -observer.velocity.dot(axis)) * .62)
+			if distance < reach:
 				var start := global_position + Vector3.UP * 0.5
 				var ray := PhysicsRayQueryParameters3D.create(start, start + toward, 1, [observer.get_rid()])
 				if get_world_3d().direct_space_state.intersect_ray(ray).is_empty():

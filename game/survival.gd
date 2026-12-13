@@ -6,6 +6,7 @@ signal eliminated
 
 const PROFILE = preload("res://game/flash_profile.gd")
 const GREMLIN = preload("res://game/gremlin.gd")
+const SAVIOR = preload("res://game/savior.gd")
 const GOAL := 100
 const OPENING := Vector3(0.0, 0.0, -10.8)
 const ENTRIES := [
@@ -16,6 +17,7 @@ const ENTRIES := [
 	Vector3(-1.0, 0, -4.7), Vector3(1.0, 0, -4.7)
 ]
 
+var mission: SAVIOR
 var player: CharacterBody3D
 var station: Node3D
 var living: Array[GREMLIN] = []
@@ -31,11 +33,15 @@ var rng := RandomNumberGenerator.new()
 var pending: Array[Dictionary] = []
 
 
-func begin(subject: CharacterBody3D, level: Node3D, gain: float) -> void:
+func begin(subject: CharacterBody3D, level: Node3D, gain: float, rescue := false) -> void:
 	player = subject
 	station = level
 	volume = gain
 	player.equipment.exposed.connect(frame_shot)
+	if rescue:
+		mission = SAVIOR.new()
+		add_child(mission)
+		mission.refresh(player.global_position, station.paths)
 	spawn(OPENING)
 	until_spawn = interval()
 
@@ -49,6 +55,8 @@ func set_active(enabled: bool) -> void:
 
 
 func interval() -> float:
+	if mission:
+		return rng.randf_range(4.4,7.2) if mission.carried else rng.randf_range(6.2,10.4)
 	return lerpf(3.6, 0.52, float(kills) / GOAL)
 
 
@@ -57,7 +65,9 @@ func spawn(point: Vector3) -> void:
 	enemy.observer = player
 	enemy.station = station
 	enemy.pack = living
-	enemy.configure(point, rng.randi(), rng.randf_range(0.65, 0.71), float(kills) / GOAL)
+	enemy.intercept = mission != null
+	var pressure := (0.62 if mission.carried else 0.32) if mission else float(kills) / GOAL
+	enemy.configure(point, rng.randi(), rng.randf_range(0.65, 0.71), pressure)
 	add_child(enemy)
 	enemy.set_volume(volume)
 	enemy.strike.connect(take_hit.bind(enemy))
@@ -68,9 +78,13 @@ func spawn(point: Vector3) -> void:
 func choose_entry() -> void:
 	var best := -INF
 	var selected := Vector3.ZERO
-	for point: Vector3 in ENTRIES:
+	var points: Array = ENTRIES
+	if mission or player.position.z < -18.0:
+		points = ENTRIES + station.facility.entries
+	var intercept := mission != null and rng.randf() < 0.8
+	for point: Vector3 in points:
 		var distance := point.distance_to(player.global_position)
-		if distance < 7.0:
+		if distance < 7.0 or distance > 23.0 or not station.paths.walkable(point):
 			continue
 		var free := true
 		for enemy in living:
@@ -81,6 +95,10 @@ func choose_entry() -> void:
 			# Favour the forward arc early. Later, allow more flanking entries.
 			var facing: float = -player.camera.global_basis.z.dot(player.global_position.direction_to(point))
 			var score := rng.randf() + facing * lerpf(0.85, 0.12, float(kills) / GOAL)
+			if mission:
+				score = rng.randf() - absf(distance - 12.0) * .09
+				if intercept:
+					score += mission.intercept_score(point)
 			if score > best:
 				best = score
 				selected = point
@@ -106,10 +124,25 @@ func _physics_process(delta: float) -> void:
 	pending.clear()
 	if over:
 		return
+	if mission and mission.tick(self, delta):
+		end(true)
+		return
 	until_spawn -= delta
-	var limit := 3 + floori(kills * 0.08)
-	if until_spawn <= 0.0 and living.size() < mini(limit, GOAL - kills):
-		choose_entry()
+	if until_spawn <= 0.0:
+		var limit := mini(3 + floori(kills * 0.08), GOAL - kills)
+		if mission:
+			limit = 4 if mission.carried else 3
+		# Drop distant pursuers without awarding a kill. A group several
+		# rooms behind should not monopolize the spawn or pathfinding budget.
+		for i in range(living.size() - 1, -1, -1):
+			var enemy := living[i]
+			if enemy.global_position.distance_squared_to(player.global_position) > 30.0 * 30.0:
+				living.remove_at(i)
+				enemy.queue_free()
+		if living.size() < limit:
+			choose_entry()
+		else:
+			until_spawn = 0.45
 
 
 # Autofocus can confirm a subject but never enlarges the reticle or the damage.
@@ -143,8 +176,9 @@ func resolve(shot: Dictionary) -> void:
 		kills += 1
 		player.equipment.confirmation = 0.18
 		eliminated.emit()
-		until_spawn = minf(until_spawn, interval())
-		if kills == GOAL:
+		if not mission:
+			until_spawn = minf(until_spawn, interval())
+		if not mission and kills == GOAL:
 			end(true)
 		return
 

@@ -1,5 +1,6 @@
 extends Node
 
+const GRAPHICS = preload("res://game/graphics.gd")
 const STATION = preload("res://game/station.gd")
 const PLAYER_PATH := "res://game/player.gd"
 const SURVIVAL_PATH := "res://game/survival.gd"
@@ -18,6 +19,7 @@ var preview: Camera3D
 var interface: CanvasLayer
 var audio: Node
 var screen := "main"
+var rescue := false
 var platform := ""
 var settings_return := "main"
 var gallery_return := "pause"
@@ -37,6 +39,8 @@ var prefs := {
 	"volume": 0.8,
 	"motion": 1,
 	"fps": 0,
+	"vsync": 1,
+	"feed": 0,
 	"flash": 0,
 }
 
@@ -49,6 +53,7 @@ func _ready() -> void:
 	if native_mobile:
 		prefs.quality = 0
 	load_preferences()
+	get_viewport().use_occlusion_culling = true
 	configure_inputs()
 	station = STATION.new()
 	add_child(station)
@@ -85,7 +90,9 @@ func _process(delta: float) -> void:
 		player.move_stick = interface.move_stick.value
 		player.look_stick = interface.look_stick.value
 		interface.update_gameplay(player.heading, player.equipment, prefs.fps == 1)
-		interface.update_survival(round_state.health, round_state.kills)
+		interface.update_survival(round_state.health, round_state.kills, rescue)
+		if rescue:
+			interface.update_mission(round_state)
 	if preview.current:
 		preview_time += delta
 		var offset := sin(preview_time * 0.19) * 0.09
@@ -138,7 +145,8 @@ func handle_command(action: String) -> void:
 			platform = action
 			check_orientation()
 			change_screen("lobby")
-		"launch":
+		"launch", "savior":
+			rescue = action == "savior"
 			countdown_end = Time.get_ticks_msec() + roundi(DEPLOY_SECONDS * 1000.0)
 			change_screen("countdown")
 			prepare_round()
@@ -189,6 +197,7 @@ func change_screen(next: String) -> void:
 		round_state.set_active(false)
 	if is_instance_valid(player):
 		player.set_active(false)
+		interface.measure_views(player.equipment.sensor_view, false)
 	if screen == "main":
 		clear_session()
 	Input.emulate_mouse_from_touch = true
@@ -198,10 +207,14 @@ func change_screen(next: String) -> void:
 	if screen != "countdown":
 		interface.set_fade(0.0)
 	audio.set_title(not is_instance_valid(player) and screen in ["main", "settings", "platform", "lobby"])
-	interface.show_menu(screen, platform, prefs, native_mobile, is_web)
+	interface.show_menu(screen, platform, prefs, native_mobile, is_web, rescue, round_state)
 	if screen in ["victory", "defeat"]:
-		interface.result.text = "%d / %d GREMLINS    ·    %d EXPOSURES" % [
-			round_state.kills, round_state.GOAL, player.equipment.exposures_taken]
+		if rescue:
+			var status := "EXTRACTED" if screen == "victory" else ("RETURN TRIP" if round_state.mission.carried else "OUTBOUND")
+			interface.result.text = "%s    ·    %d GREMLINS    ·    %d HP" % [status, round_state.kills,round_state.health]
+		else:
+			interface.result.text = "%d / %d GREMLINS    ·    %d EXPOSURES" % [
+				round_state.kills, round_state.GOAL, player.equipment.exposures_taken]
 
 
 # The camera, hands, creature meshes and voices are dependencies of these
@@ -230,7 +243,7 @@ func deploy() -> void:
 	player.equipment.photograph.connect(save_photo, CONNECT_DEFERRED)
 	round_state = round_scripts[SURVIVAL_PATH].new()
 	add_child(round_state)
-	round_state.begin(player, station, prefs.volume)
+	round_state.begin(player, station, prefs.volume, rescue)
 	round_state.finished.connect(finish_round)
 	round_state.hurt.connect(on_hurt)
 	player.equipment.sight_changed.connect(interface.reticle.refresh)
@@ -266,7 +279,8 @@ func resume() -> void:
 	if platform == "desktop":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Input.emulate_mouse_from_touch = platform != "mobile"
-	interface.show_gameplay(platform == "mobile", prefs.fps == 1)
+	interface.measure_views(player.equipment.sensor_view, prefs.fps == 1)
+	interface.show_gameplay(platform == "mobile", prefs.fps == 1, rescue)
 
 
 func check_orientation() -> void:
@@ -349,7 +363,7 @@ func set_preference(key: String, value: Variant) -> void:
 		config.set_value("game", setting, prefs[setting])
 	config.save(PREFERENCES)
 	if key == "window":
-		interface.show_menu(screen, platform, prefs, native_mobile, is_web)
+		interface.show_menu(screen, platform, prefs, native_mobile, is_web, rescue, round_state)
 
 
 func load_preferences() -> void:
@@ -362,6 +376,8 @@ func load_preferences() -> void:
 	prefs.sensitivity = clampf(float(config.get_value("game", "sensitivity", prefs.sensitivity)), 0.3, 2.5)
 	prefs.volume = clampf(float(config.get_value("game", "volume", prefs.volume)), 0.0, 1.0)
 	prefs.motion = clampi(int(config.get_value("game", "motion", prefs.motion)), 0, 1)
+	prefs.vsync = clampi(int(config.get_value("game", "vsync", prefs.vsync)), 0, 1)
+	prefs.feed = clampi(int(config.get_value("game", "feed", prefs.feed)), 0, 2)
 	prefs.fps = clampi(int(config.get_value("game", "fps", prefs.fps)), 0, 1)
 	prefs.flash = clampi(int(config.get_value("game", "flash", prefs.flash)), 0, 1)
 
@@ -378,6 +394,12 @@ func apply_preferences() -> void:
 				var usable := DisplayServer.screen_get_usable_rect(window.current_screen)
 				window.size = resolution
 				window.position = usable.position + ((usable.size - resolution) / 2).max(Vector2i.ZERO)
+		if GRAPHICS.supports_sync():
+			var mode := GRAPHICS.sync_mode(prefs.vsync == 1)
+			if mode != DisplayServer.window_get_vsync_mode():
+				DisplayServer.window_set_vsync_mode(mode)
+	if is_instance_valid(interface.sync_label):
+		interface.sync_label.text = "VSync   /   " + GRAPHICS.sync_text()
 	station.set_quality(prefs.quality)
 	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][prefs.quality]
 	get_viewport().positional_shadow_atlas_size = [512, 1024, 2048][prefs.quality]
@@ -392,6 +414,7 @@ func apply_preferences() -> void:
 		player.equipment.prop.motion = float(prefs.motion)
 		player.equipment.reduced_flash = prefs.flash == 0
 		player.equipment.quality = prefs.quality
+		player.equipment.configure_feed(prefs.feed)
 		player.equipment.dynamic_shadows = prefs.quality > 0 and RenderingServer.get_current_rendering_method() == "forward_plus"
 
 
@@ -402,6 +425,8 @@ func configure_inputs() -> void:
 		["sprint", [KEY_SHIFT]], ["crouch", [KEY_CTRL, KEY_C]], ["jump", [KEY_SPACE]],
 		["reload", [KEY_R]], ["drive", [KEY_B]], ["capture", []], ["aim", []]
 	]:
+		if InputMap.has_action(binding[0]):
+			continue
 		InputMap.add_action(binding[0])
 		for key in binding[1]:
 			var event := InputEventKey.new()
@@ -410,4 +435,5 @@ func configure_inputs() -> void:
 	for binding in [["capture", MOUSE_BUTTON_LEFT], ["aim", MOUSE_BUTTON_RIGHT]]:
 		var event := InputEventMouseButton.new()
 		event.button_index = binding[1]
-		InputMap.action_add_event(binding[0], event)
+		if not InputMap.action_has_event(binding[0], event):
+			InputMap.action_add_event(binding[0], event)

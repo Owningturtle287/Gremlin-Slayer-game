@@ -90,6 +90,29 @@ func test_sway() -> void:
 	check(sight.global_position.distance_to(projected) < 0.01, "visible plus and exposure coincide")
 
 
+func test_lcd_scaling() -> void:
+	var original: int = rig.feed_mode
+	rig.configure_feed(rig.Feed.HD)
+	for i in 120:
+		rig.update_budget(1.0 / 30)
+	check(rig.sensor_view.scaling_3d_scale == 1.0, "HD stays at native resolution")
+	rig.configure_feed(rig.Feed.ECONOMY)
+	check(rig.sensor_view.scaling_3d_scale == 0.5, "economy uses quarter pixel count")
+	rig.configure_feed(rig.Feed.AUTO)
+	rig.photo_pending = true
+	for i in 90:
+		rig.update_budget(1.0 / 30)
+	check(rig.feed_step == 0, "do not change scale during readback")
+	rig.photo_pending = false
+	for i in 90:
+		rig.update_budget(1.0 / 30)
+	check(rig.sensor_view.scaling_3d_scale == 0.5, "persistent slow frames lower LCD cost")
+	for i in 760:
+		rig.update_budget(1.0 / 60)
+	check(rig.sensor_view.scaling_3d_scale == 1.0, "recover full detail after sustained fast frames")
+	rig.configure_feed(original)
+
+
 func test_display() -> void:
 	var camera: Camera3D = game.player.camera
 	var original_fov := camera.fov
@@ -230,6 +253,7 @@ func run() -> void:
 	rig = game.player.equipment
 	eye = game.player.camera.global_transform
 	test_sway()
+	test_lcd_scaling()
 	test_display()
 	hit_series("chest", 100.0, 3, false)
 	hit_series("head", 150.0, 2, true)

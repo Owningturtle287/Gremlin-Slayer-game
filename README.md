@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.8.3** · First-person survival horror in Relay Station 07.
+**v0.9.0** · First-person survival horror in Relay Station 07.
 
 [Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -17,7 +17,11 @@ Open the latest successful run and scroll to **Artifacts**. GitHub requires a si
 
 ## Play
 
-Choose **Play → Mobile Mode or Desktop Mode → Basic Survival 100**. Deployment starts after ten seconds.
+Select **Play**, choose your controls, then pick **Savior** or **Basic Survival 100**. Deployment starts after ten seconds.
+
+**Savior** starts at the entry lock. Follow the arrow through the building to the nursery. Walk up to the baby in the cot to collect them automatically. Bring the baby back to the illuminated circle at the entry lock. You can keep using the camera while carrying the baby. Gremlins try to intercept you along the way and appear more often on the way back. There is no kill quota.
+
+Both modes use the expanded station. Thirteen rooms beyond Relay Access connect the industrial and medical wings. Use the cross-passages to get around a pack. Pause to check your location and heading. In Savior the floor plan also shows your route, and the HUD shows the next turn and the remaining walking distance.
 
 | Action | Desktop | Mobile |
 | --- | --- | --- |
@@ -30,7 +34,7 @@ Choose **Play → Mobile Mode or Desktop Mode → Basic Survival 100**. Deployme
 | Replace SD card | R | Reload, beside Shoot |
 | Pause | Esc | Pause |
 
-**Survive 100 kills.** One gremlin starts about 14 meters down the corridor. Raise the camera to steady your hands and aim through the LCD. The hip sight sits just below center, clear of the camera. The LCD uses a larger, centered version of the same pattern. The plus gives full power, the dotted circle gives 75–99% and the area between the circle and square gives 1–74%. The flash misses outside the brackets. Power drops with distance from the plus.
+**Basic Survival 100.** One gremlin starts about 14 meters down the corridor. Raise the camera to steady your hands and aim through the LCD. The hip sight sits just below center, clear of the camera. The LCD uses a larger, centered version of the same pattern. The plus gives full power, the dotted circle gives 75–99% and the area between the circle and square gives 1–74%. The flash misses outside the brackets. Power drops with distance from the plus.
 
 Each gremlin has 300 hidden health. The flash hits the visible body part closest to the center of the sight, once per exposure. Walls and crates block the shot. Autofocus confirms tracking without changing damage.
 
@@ -44,7 +48,7 @@ Smoke and a screech mark a hit. Keep shooting until the gremlin catches fire and
 
 Listen for calls from the side passages. Some gremlins stalk you upright. Others drop onto their hands and bound forward, dart sideways or hesitate before a rush. Watch the ears. They perk up during a listening pause and fold back as the shoulders bunch for an attack. Sidestep as the gremlin springs and shoot during recovery.
 
-The interval between spawns drops from 3.6 seconds toward half a second as you approach 100 kills. The HUD tracks health and kills. At zero health the run ends. **Play Again** starts a fresh run.
+In Basic Survival the interval between spawns drops from 3.6 seconds toward half a second as you approach 100 kills. The HUD tracks health and kills. At zero health the run ends. **Play Again** starts a fresh run.
 
 **The A-30 field camera** holds 30 exposures per card. Semi takes one photograph per press. Hold Shoot in Auto for up to ten per second. Each shot drives a single light pulse, shutter sound, camera kick, LCD write cue and image capture. A slow renderer reduces the rate to preserve a dark frame between pulses. **Auto produces rapid flashes.** New profiles use reduced intensity. Adjust Shutter flash in Settings.
 
@@ -60,9 +64,15 @@ Blender renders of the game models show the windup pose and card hardware. Godot
 
 ### Graphics
 
+The title screen and **Settings → Active Graphics** identify the adapter in use. Dedicated and integrated GPUs, CPU software rendering and virtual adapters have separate labels. A driver that withholds the device type may show **GPU type unavailable**. On a Windows laptop showing the integrated adapter, open **Settings → System → Display → Graphics**, add the extracted **GremlinSlayer.exe**, select **High performance**, then restart the game and check the adapter again.
+
+**VSync** defaults to On for desktop builds. The panel shows the mode the display server reports. Browsers and phones manage synchronization themselves.
+
+Turn on **FPS counter** to see frame rate, adapter type and the LCD render scale. On supported Forward+ systems, the second line breaks GPU time down into the main view and the LCD. Compare the same spot on **Native HD** and **Economy** to isolate the cost of the second view. If the main view dominates, try the Performance preset or a lower window resolution.
+
 All presets sample a baked 3D grid of reflected light. The closest fixtures receive shadow maps as you move between rooms. Balanced on Forward+ adds screen-space ambient occlusion. High on Forward+ also enables screen-space indirect lighting, SDFGI, screen-space reflections, work light shadows and volumetric fog. On phones and in browsers, start with Performance.
 
-The raised LCD fills about 46% of the view height. Its field of view matches the panel's size so targets keep their apparent scale. Both camera positions use the same 1280 × 800 sensor and refresh on every rendered frame. When the camera is lowered, the game simplifies distant geometry and filters the image to reduce shimmer on the smaller display. The live view pauses behind the card-change message. Shadow lift, noise reduction and the reticle apply only to the LCD. Saved photographs use the original sensor image.
+The raised LCD fills about 46% of the view height. Its field of view matches the panel's size so targets keep their apparent scale. Both camera positions refresh every rendered frame. **Live LCD → Auto** starts at 1280 × 800 and lowers only the internal 3D render scale to 75% or 50% under sustained load. It restores detail as frame rate recovers. **Native HD** locks it to 100% and **Economy** locks it to 50% per axis. The panel and reticle keep their full output resolution. When the camera is lowered, the game simplifies distant geometry and filters the image to reduce shimmer on the smaller display. The live view pauses behind the card-change message. Shadow lift, noise reduction and the reticle apply only to the LCD. Saved photographs use the original sensor image.
 
 ### Sound
 
@@ -72,7 +82,7 @@ Listen for the difference between the narrow passage and the wide junction. A pa
 
 ## Development
 
-Open `project.godot` in Godot **4.6.3**. Import the project, check both input modes and simulate a full survival run.
+Open `project.godot` in Godot **4.6.3**. Import the project, check both input modes and simulate a full survival run and a rescue round trip.
 
 ```sh
 godot --headless --editor --import --quit
@@ -80,6 +90,7 @@ godot --headless --script res://tests/smoke.gd
 godot --headless --fixed-fps 60 --script res://tests/flash_damage.gd
 godot --headless --fixed-fps 60 --script res://tests/gremlin_motion.gd
 godot --headless --fixed-fps 60 --script res://tests/survival.gd
+godot --headless --fixed-fps 60 --script res://tests/savior.gd
 ```
 
 The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_camera_model.py`, `tools/make_player_hands.py`, and `tools/make_gremlin.py` regenerate them in Blender. `tools/make_gremlin_surfaces.py` generates the three-channel map of scales, folds and mottling with NumPy, SciPy and Pillow.

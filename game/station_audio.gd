@@ -90,6 +90,8 @@ func update_room(listener_z: float, delta: float) -> void:
 	# The narrow corridor opens onto the wide junction at z = -11.
 	# Keep early taps fixed to avoid pitch bends during a sprint.
 	var spacious := 1.0 - smoothstep(-14.0, -8.5, listener_z)
+	# Shorter tails behind the medical wing bulkheads and in the nursery.
+	spacious *= .35 + .65*smoothstep(-25.0, -19.0, listener_z)
 	var blend := move_toward(hall_mix, spacious, delta * 1.6)
 	if blend == hall_mix:
 		return
@@ -100,7 +102,7 @@ func update_room(listener_z: float, delta: float) -> void:
 
 
 func button_press(action: String) -> void:
-	if action in ["launch", "retry"]:
+	if action in ["launch", "savior", "retry"]:
 		play(DEPLOY, 0.75)
 	elif action in ["back", "main", "close_gallery", "previous_photo", "lobby"]:
 		play(RETURN, 0.56)

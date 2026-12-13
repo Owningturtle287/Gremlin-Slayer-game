@@ -2,6 +2,7 @@ extends Node3D
 
 signal sound(cue: String)
 signal photograph(image: Image)
+signal sight_changed(aiming: bool, shift: Vector2)
 signal exposed(eye: Transform3D, lens: Transform3D, tracking: Node3D)
 
 const PROP = preload("res://game/camera_prop.gd")
@@ -46,7 +47,8 @@ var focus_delay := 0.0
 var focus_target: Node3D
 var focus_progress := 0.0
 var focus_locked := false
-var focus_uv := Vector2(0.5, 0.5)
+var sight_shift := Vector2.ZERO
+var confirmation := 0.0
 var notice := ""
 var notice_time := 0.0
 
@@ -183,14 +185,17 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	prop.update_display(delta, exposure_age, write_hold, exposures_taken, remaining == 0 and not reloading, reloading, automatic, focus_progress)
 	if old_phase < PROP.DROP_PHASE and reload_phase >= PROP.DROP_PHASE:
 		drop_used_card(eye)
-	# The rendered camera is intentionally oversized for first-person framing.
-	# Keep the virtual optical axis near the sight, including at contact range.
+	# At the hip, project the sensor axis onto the player view. At eye level
+	# use the actual LCD camera, including its small near-field parallax.
+	var sway: Vector2 = prop.optical_sway
+	sight_shift = sway / (2.0 * tan(deg_to_rad(eye.fov) * 0.5))
 	sensor.global_transform = eye.global_transform
-	sensor.global_position = eye.global_position.lerp(prop.lens.global_position, 0.16)
-	if not reloading:
-		# Converge the optics with the center sight at station distances.
-		var forward := -eye.global_basis.z
-		sensor.look_at(eye.global_position + forward * 10.0, eye.global_basis.y)
+	if aiming:
+		sensor.global_position = eye.global_position.lerp(prop.lens.global_position, 0.16)
+	sensor.look_at(sensor.global_position + eye.global_basis * Vector3(sway.x, -sway.y, -1.0), eye.global_basis.y)
+	sight_changed.emit(aiming, sight_shift)
+	confirmation = maxf(0.0, confirmation - delta)
+	prop.lcd.set_shader_parameter("confirmation", confirmation / 0.18)
 	sensor.fov = lerpf(sensor.fov, 44.0 if aiming else 55.0, 1.0 - exp(-13.0 * delta))
 	photo_flash.global_transform = sensor.global_transform
 	flash_spill.global_position = sensor.global_position
@@ -351,20 +356,15 @@ func update_focus(delta: float, eye: Camera3D, player_rid: RID) -> void:
 
 
 func update_focus_display(delta: float) -> void:
-	var coordinates := Vector2(0.5, 0.5)
 	var visible_target := aiming and is_instance_valid(focus_target) and not sensor.is_position_behind(focus_target.global_position)
 	if visible_target:
 		var projected := sensor.unproject_position(focus_target.global_position) / Vector2(sensor_view.size)
-		if Rect2(0.10, 0.15, 0.80, 0.70).has_point(projected):
-			coordinates = projected
-		else:
+		if not Rect2(0.10, 0.15, 0.80, 0.70).has_point(projected):
 			visible_target = false
 	focus_progress = move_toward(focus_progress, float(visible_target), delta * 3.2)
 	var locked := visible_target and focus_progress >= 0.78
 	if locked and not focus_locked:
 		sound.emit("focus_lock")
 	focus_locked = locked
-	focus_uv = focus_uv.lerp(coordinates, 1.0 - exp(-18.0 * delta))
-	prop.lcd.set_shader_parameter("focus_uv", focus_uv)
 	prop.lcd.set_shader_parameter("focus_lock", focus_progress)
 	prop.lcd.set_shader_parameter("aim", float(aiming))

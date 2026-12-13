@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.7.2** · First-person survival horror in Relay Station 07.
+**v0.8.0** · First-person survival horror in Relay Station 07.
 
 [Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -30,7 +30,17 @@ Choose **Play → Mobile Mode or Desktop Mode → Basic Survival 100**. Deployme
 | Replace SD card | R | Reload, beside Shoot |
 | Pause | Esc | Pause |
 
-**Survive 100 kills.** One gremlin starts about 14 meters down the corridor. Center its face or torso and take a photograph. Each exposure can eliminate one visible gremlin. Walls and crates block the shot. Autofocus gives a little extra latitude on a tracked target.
+**Survive 100 kills.** One gremlin starts about 14 meters down the corridor. Raise the camera to steady your hands and aim through the LCD. Both sights use the same pattern. The plus gives full power, the dotted circle gives 75–99% and the area between the circle and square gives 1–74%. The flash misses outside the brackets. Power drops with distance from the plus.
+
+Each gremlin has 300 hidden health. The flash hits the visible body part closest to the center of the sight, once per exposure. Walls and crates block the shot. Autofocus confirms tracking without changing damage.
+
+| Hit location | Damage at full power | Perfect hits to defeat |
+| --- | ---: | ---: |
+| Head | 150 | 2 |
+| Torso | 100 | 3 |
+| Arm or leg | 50 | 6 |
+
+Smoke marks a hit. Keep shooting until the gremlin catches fire and falls. Embers cool into ash as the body disappears.
 
 Listen for calls from the side passages. Some gremlins stalk you upright. Others drop onto their hands and bound forward, dart sideways or hesitate before a rush. Watch the ears. They perk up during a listening pause and fold back as the shoulders bunch for an attack. Sidestep as the gremlin springs and shoot during recovery.
 
@@ -59,11 +69,16 @@ Open `project.godot` in Godot **4.6.3**. Import the project, check both input mo
 ```sh
 godot --headless --editor --import --quit
 godot --headless --script res://tests/smoke.gd
+godot --headless --fixed-fps 60 --script res://tests/flash_damage.gd
 godot --headless --fixed-fps 60 --script res://tests/gremlin_motion.gd
 godot --headless --fixed-fps 60 --script res://tests/survival.gd
 ```
 
-The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_camera_model.py`, `tools/make_player_hands.py`, and `tools/make_gremlin.py` regenerate them in Blender. `tools/make_gremlin_surfaces.py` generates the skin relief and creature audio with NumPy, SciPy, Pillow, and FFmpeg. Pass `--skin-only` to rebuild just the three-channel map of scales, folds and mottling.
+The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_camera_model.py`, `tools/make_player_hands.py`, and `tools/make_gremlin.py` regenerate them in Blender. `tools/make_gremlin_surfaces.py` generates the skin relief and attack calls with NumPy, SciPy, Pillow, and FFmpeg. Pass `--skin-only` to rebuild just the three-channel map of scales, folds and mottling.
+
+Run `python tools/make_plume_noise.py` with NumPy, SciPy and Pillow to rebuild the tiled noise used for skin, smoke, fire and ash. The effects share one fixed-size instance buffer per affected gremlin.
+
+The cackles and five original taunts use synthesized voices with custom pitch, rasp and room reflections. Run `python tools/make_creature_voices.py MODEL_DIRECTORY` with kokoro-onnx, SciPy and FFmpeg to regenerate the recordings, jaw timing and ignition sound. The directory should contain `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` from the Kokoro ONNX model-files-v1.0 release. Only the rendered sounds and timing data ship in the game.
 
 The gremlins cover 1.91–2.20, 2.39–2.83 or 3.08–3.58 meters per second at the start of a round. The chase speeds increase with kills, with short bursts capped at 4.85 m/s. Each creature chooses its own leading side, stride length and timing. The foot and hand poses follow distance traveled. The motion test replays seeded approaches and checks for planted hands, claw alignment, ear poses, lateral movement, committed attacks, dodges and falls.
 

@@ -155,13 +155,18 @@ func run() -> void:
 	expect(labels.size() == 1 and labels[0].material_override.albedo_texture == equipment.prop.SD_FRONT, "the SD card uses the supplied label")
 	var pinch: Vector3 = equipment.prop.fingertip("index", 0.024).lerp(equipment.prop.fingertip("thumb", 0.021), 0.5)
 	var edge: Vector3 = equipment.prop.card.to_global(Vector3(-0.032, -0.007, 0.0))
-	expect(pinch.distance_to(edge) < 0.065, "the hand follows the card edge during removal")
+	expect(pinch.distance_to(edge) < 0.012, "the hand follows the card edge during removal")
 	expect(equipment.prop.card.position.x < -0.20 and equipment.prop.card_door.rotation.y > 1.0, "the door and card open on the left")
 	equipment.update_pose(equipment.RELOAD_LENGTH * 0.12, 0, Vector2.ZERO, player.camera)
 	expect(equipment.dropped_cards.size() == 1, "the old card is released into the world once")
 	await create_timer(0.74).timeout
 	if not equipment.dropped_cards.is_empty():
 		expect(equipment.dropped_cards[0].global_position.y < 0.30, "the spent card falls onto the floor")
+	equipment.update_pose(equipment.RELOAD_LENGTH * (0.65 - equipment.reload_phase), 0, Vector2.ZERO, player.camera)
+	var fresh: Vector3 = equipment.prop.card.to_global(Vector3(-0.032, -0.007, 0.0))
+	var normal: Vector3 = equipment.prop.card.global_basis.z
+	expect(equipment.prop.fingertip("index", 0.024).distance_to(fresh - normal * 0.011) < 0.009, "index supports the fresh card")
+	expect(equipment.prop.fingertip("thumb", 0.021).distance_to(fresh + normal * 0.012) < 0.009, "thumb rests on the label side")
 	equipment.update_pose(2.0, 0, Vector2.ZERO, player.camera)
 	expect(not equipment.reloading and equipment.remaining == 30, "the completed swap refills the card")
 	expect(equipment.prop.lcd_capacity.text == "SD 30/30", "the LCD updates after the swap")

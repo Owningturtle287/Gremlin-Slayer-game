@@ -10,16 +10,16 @@ const LCD = preload("res://game/lcd.gdshader")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const HIP := Vector3(0.35, -0.218, -0.994)
 const AIM := Vector3(0.046, -0.052, -0.710)
-const RIGHT_GRIP := Vector3(0.203, -0.206, 0.155)
-const RIGHT_GRIP_ROTATION := Vector3(0.21, 0.78, -0.58)
-const SUPPORT := Vector3(-0.116, -0.205, 0.037)
-const SUPPORT_ROTATION := Vector3(-0.34, -0.26, 2.60)
+const RIGHT_GRIP := Vector3(0.213, -0.226, 0.125)
+const RIGHT_GRIP_ROTATION := Vector3(0.070, 0.11, -1.39)
+const SUPPORT := Vector3(-0.121, -0.221, -0.013)
+const SUPPORT_ROTATION := Vector3(-0.13, -0.25, 2.86)
 const CARD_SLOT := Vector3(-0.156, -0.036, 0.029)
 const CARD_RELEASE := Vector3(-0.318, -0.048, 0.076)
 const RELEASE_ROTATION := Vector3(-0.15, -0.60, 1.17)
 const DROP_PHASE := 0.365
-const GRIP := [0.72, 0.79, 0.84, 0.87, 0.57]
-const PINCH := [0.34, 0.65, 0.75, 0.83, 0.51]
+const GRIP := [0.23, 0.29, 0.32, 0.35, 0.50]
+const PINCH := [0.52, 0.65, 0.75, 0.83, 0.54]
 const LATCH_HAND := [0.15, 0.64, 0.72, 0.78, 0.32]
 const RELEASE_HAND := [0.10, 0.28, 0.33, 0.40, 0.22]
 const FINGERS := ["index", "middle", "ring", "little", "thumb"]
@@ -34,9 +34,9 @@ const SUPPORT_KEYS := [
 	[0.305, Vector3(-0.402, -0.088, 0.134), Vector3(0.07, -1.40, 1.49)],
 	[0.365, Vector3(-0.442, -0.104, 0.168), Vector3(0.19, -1.60, 1.19)],
 	[0.449, Vector3(-0.352, -0.260, 0.228), Vector3(0.34, -1.37, 0.91)],
-	[0.530, Vector3(-0.345, -0.380, 0.262), Vector3(0.37, -1.26, 1.04)],
-	[0.636, Vector3(-0.553, -0.226, 0.214), Vector3(0.25, -1.36, 1.23)],
-	[0.713, Vector3(-0.401, -0.104, 0.132), Vector3(0.01, -1.45, 1.50)],
+	[0.530, Vector3(-0.530, -0.395, 0.264), Vector3(0.37, -1.26, 1.04)],
+	[0.636, Vector3(-0.488, -0.149, 0.163), Vector3(0.25, -1.36, 1.23)],
+	[0.713, Vector3(-0.448, -0.104, 0.082), Vector3(0.01, -1.45, 1.50)],
 	[0.776, Vector3(-0.308, -0.087, 0.121), Vector3(-0.05, -1.23, 1.60)],
 	[0.850, Vector3(-0.320, -0.117, 0.151), Vector3(-0.16, -0.93, 1.91)],
 	[0.929, Vector3(-0.181, -0.234, 0.123), Vector3(-0.37, -0.55, 2.04)],
@@ -87,6 +87,8 @@ var bones: Array[Dictionary] = []
 var gait := 0.0
 var carried_motion := 0.0
 var inertia := Vector2.ZERO
+var breath_clock := 0.0
+var optical_sway := Vector2.ZERO
 var aim_blend := 0.0
 var recoil := 0.0
 var recoil_speed := 0.0
@@ -94,6 +96,7 @@ var impulse_side := 1.0
 var shutter_press := 0.0
 var dial_angle := 0.0
 var motion := 1.0
+var gripping := false
 var last_curl := -1.0
 
 
@@ -123,7 +126,7 @@ func _ready() -> void:
 	add_child(left_arm)
 	right_hand.transform = Transform3D(Basis.from_euler(RIGHT_GRIP_ROTATION), RIGHT_GRIP)
 	update_reload(0.0)
-	curl_hand(0, [0.40, 0.67, 0.75, 0.82, 0.47])
+	grip_release(0.0)
 	pose_left_fingers(0.0)
 	update_arms()
 	add_fill(Vector3(-0.32, 0.05, -0.71), Color("#b0c9df"), 0.72)
@@ -166,6 +169,13 @@ func build_hand(left: bool) -> Node3D:
 	var hand := model.instantiate() as Node3D
 	frame.add_child(hand)
 	set_view_layers(hand)
+	var skin := ShaderMaterial.new()
+	skin.shader = preload("res://game/hand_skin.gdshader")
+	skin.set_shader_parameter("surface_detail", preload("res://art/creatures/plume.png"))
+	for visual: MeshInstance3D in hand.find_children("*", "MeshInstance3D", true, false):
+		for i in visual.mesh.get_surface_count():
+			if visual.mesh.surface_get_material(i).resource_name == "Tonal skin":
+				visual.set_surface_override_material(i, skin)
 	var skeleton := hand.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 	var rest := {}
 	var names := {}
@@ -190,6 +200,7 @@ func build_camera_display() -> void:
 	display.position = Vector3(-0.036, -0.002, 0.108)
 	lcd = ShaderMaterial.new()
 	lcd.shader = LCD
+	preload("res://game/flash_profile.gd").configure_lcd(lcd)
 	display.material_override = lcd
 	display.layers = 2
 	display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -330,6 +341,14 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	dial_angle = lerpf(dial_angle, -0.81 if automatic else 0.0, 1.0 - exp(-14.0 * delta))
 	drive_dial.rotation.y = dial_angle
 	var sway := motion * lerpf(1.0, 0.29, aim_blend)
+	# Breathing and wrist tremor are angular displacements of the real sensor.
+	# Support the camera against the face when the LCD is raised.
+	breath_clock += delta
+	var t := breath_clock
+	var breath := Vector2(0.016 * sin(1.73 * t) + 0.004 * sin(4.43 * t),
+		0.013 * sin(2.34 * t + 0.42) + 0.003 * sin(5.36 * t))
+	var stride := Vector2(sin(gait - 0.4), cos(2.0 * gait)) * 0.015 * carried_motion
+	optical_sway = (breath + stride - 0.24 * inertia) * sway
 	var step := Vector3(sin(gait) * 0.013, cos(gait * 2.0) * 0.010, sin(gait) * 0.010)
 	var drift := Vector3(-inertia.x, inertia.y, 0.0) * 0.22
 	var shake := Vector3(impulse_side * recoil * 0.055, -recoil * 0.15, recoil * 0.68 + stroke * 0.018) * motion
@@ -341,13 +360,14 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	frame.position = base + pose[0] + (step * carried_motion + drift) * sway + shake
 	frame.rotation = Vector3(-0.061, -0.095, -0.035).lerp(Vector3.ZERO, aim_blend)
 	frame.rotation += pose[1] + Vector3(recoil * 1.18, -recoil * impulse_side * 0.18, inertia.x * 0.35 * sway) * motion
+	frame.rotation += Vector3(-optical_sway.y, -optical_sway.x, optical_sway.x * 0.36)
+	frame.position += Vector3(breath.x, -breath.y, breath.y * 0.54) * 0.31 * sway
 	frame.rotation.z += (0.13 * shoulder + 0.016 * stroke * impulse_side - 0.032 * seating) * motion
 	update_reload(reload_phase)
 	if not is_equal_approx(last_curl, shutter_press):
-		curl_hand(0, [0.40 + shutter_press * 0.24, 0.67, 0.75, 0.82, 0.47])
+		grip_release(shutter_press)
 		last_curl = shutter_press
-	if reload_phase > 0.0:
-		pose_left_fingers(reload_phase)
+	pose_left_fingers(reload_phase)
 	update_arms()
 	var text := "%s / %02d" % ["AUTO" if automatic else "SEMI", remaining]
 	if meter.text != text:
@@ -387,17 +407,31 @@ func update_reload(t: float) -> void:
 		card.position.z += sin(approach * PI) * 0.075
 
 
+func grip_release(pressure: float) -> void:
+	# The index leads the stroke. The other fingers tighten against the lower grip.
+	curl_hand(0, [0.53 + pressure * 0.088, 0.65 + pressure * 0.026,
+		0.69 + pressure * 0.018, 0.72 + pressure * 0.012, 0.32 + pressure * 0.04])
+
+
 func pose_left_fingers(t: float) -> void:
+	if t == 0.0 and gripping:
+		return
+	gripping = t == 0.0
 	var unlatch := smoothstep(0.10, 0.15, t) * (1.0 - smoothstep(0.192, 0.236, t))
 	var close := smoothstep(0.783, 0.831, t) * (1.0 - smoothstep(0.852, 0.895, t))
 	var latch_weight := maxf(unlatch, close)
-	var remove_card := smoothstep(0.214, 0.271, t) * (1.0 - smoothstep(0.349, DROP_PHASE, t))
-	var insert_card := smoothstep(0.551, 0.626, t) * (1.0 - smoothstep(0.753, 0.787, t))
+	var remove_card := smoothstep(0.204, 0.252, t) * (1.0 - smoothstep(0.359, DROP_PHASE, t))
+	var insert_card := smoothstep(0.486, 0.562, t) * (1.0 - smoothstep(0.768, 0.787, t))
 	var pinch := maxf(remove_card, insert_card)
 	var release := smoothstep(0.349, 0.393, t) * (1.0 - smoothstep(0.456, 0.55, t))
 	var curls: Array[float] = []
 	for i in range(FINGERS.size()):
-		var bend := lerpf(GRIP[i], LATCH_HAND[i], latch_weight)
+		# Uncurl from index to little finger, then close in reverse order.
+		var lag: float = [0.0, 0.008, 0.016, 0.022, 0.003][i]
+		var reach := smoothstep(0.012 + lag, 0.083 + lag, t) * (1.0 - smoothstep(0.096, 0.13, t))
+		var return_open := smoothstep(0.854, 0.914, t) * (1.0 - smoothstep(0.94 - lag, 1.0 - lag, t))
+		var bend := lerpf(GRIP[i], RELEASE_HAND[i], maxf(reach, return_open))
+		bend = lerpf(bend, LATCH_HAND[i], latch_weight)
 		bend = lerpf(bend, RELEASE_HAND[i], release)
 		curls.append(lerpf(bend, PINCH[i], pinch))
 	curl_hand(1, curls)
@@ -405,9 +439,30 @@ func pose_left_fingers(t: float) -> void:
 		var button := card_door.to_global(Vector3(-0.008, 0.010, -0.039))
 		move_left_wrist(button - fingertip("index", 0.024), latch_weight)
 	if pinch > 0.0 and card.visible:
-		var contacts := fingertip("index", 0.024).lerp(fingertip("thumb", 0.021), 0.5)
+		var contacts := fingertip("index", 0.024).lerp(fingertip("thumb", 0.021), 0.92)
 		var card_edge := card.to_global(Vector3(-0.032, -0.007, 0.0))
-		move_left_wrist(card_edge - contacts, pinch)
+		move_left_wrist(card_edge + card.global_basis.z * 0.009 - contacts, pinch)
+		# The pads straddle the label and contact side as the card rolls.
+		place_pad("index", 0.024, card_edge - card.global_basis.z * 0.011, pinch)
+		place_pad("thumb", 0.021, card_edge + card.global_basis.z * 0.012, pinch)
+
+
+func place_pad(digit: String, length: float, target: Vector3, weight: float) -> void:
+	# A short, bounded CCD pass over the authored curl only during contact.
+	var rig := skeletons[1]
+	var goal := rig.to_local(fingertip(digit, length).lerp(target, weight))
+	var joints: Array = bones[1][digit]
+	for iteration in 5:
+		for i in [2, 1, 0]:
+			var joint: int = joints[i]
+			var tip: Vector3 = rig.get_bone_global_pose(joints[2]) * Vector3(0, length, 0)
+			if tip.distance_squared_to(goal) < 0.00000225:
+				return
+			var pose := rig.get_bone_global_pose(joint)
+			var local := pose.affine_inverse()
+			var correction := Quaternion((local * tip).normalized(), (local * goal).normalized())
+			var step := Quaternion.IDENTITY.slerp(correction, minf(0.62, 0.18 / maxf(0.001, correction.get_angle())))
+			rig.set_bone_pose_rotation(joint, (rig.get_bone_pose_rotation(joint) * step).normalized())
 
 
 func fingertip(digit: String, end_length: float) -> Vector3:
@@ -432,7 +487,7 @@ func curl_hand(slot: int, curls: Array) -> void:
 	for digit_index in range(FINGERS.size()):
 		var name: String = FINGERS[digit_index]
 		var amount: float = curls[digit_index]
-		var bend := [0.73, 1.19, 0.72] if name != "thumb" else [0.39, 0.51, 0.36]
+		var bend := [0.66, 1.33, 0.76] if name != "thumb" else [0.50, 0.58, 0.48]
 		var splay: float = [-0.085, -0.028, 0.041, 0.096, -0.11][digit_index]
 		var side := 1.0 if slot == 0 else -1.0
 		var digit: Array = bones[slot][name]
@@ -442,6 +497,10 @@ func curl_hand(slot: int, curls: Array) -> void:
 			var flex := Quaternion(Vector3.RIGHT, -amount * bend[i])
 			if i == 0:
 				flex = Quaternion(Vector3.BACK, side * splay * (1.03 - amount)) * flex
+				if name == "thumb":
+					# Oppose the thumb across the palm for the latch and SD card.
+					var roll := 0.44 if slot == 0 else 0.39 + amount * 0.60
+					flex = Quaternion(Vector3.UP, -side * roll) * flex
 			skeletons[slot].set_bone_pose_rotation(bone, rest * flex)
 
 

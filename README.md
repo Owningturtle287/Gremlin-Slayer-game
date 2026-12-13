@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.7.0** · First-person survival horror in Relay Station 07.
+**v0.7.1** · First-person survival horror in Relay Station 07.
 
 [Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -32,7 +32,9 @@ Choose **Play → Mobile Mode or Desktop Mode → Basic Survival 100**. Deployme
 
 **Survive 100 kills.** One gremlin starts about 14 meters down the corridor. Center its face or torso and take a photograph. Each exposure can eliminate one visible gremlin. Walls and crates block the shot. Autofocus gives a little extra latitude on a tracked target.
 
-Listen for calls from the side passages. Gremlins crouch before committing to a leap or swipe. Sidestep as they spring, then shoot during recovery. The interval between spawns drops from 3.6 seconds toward half a second as you approach 100 kills. The HUD tracks health and kills. At zero health the run ends. **Play Again** starts a fresh run.
+Listen for calls from the side passages. Some gremlins stalk you upright. Others drop onto their hands and bound forward, dart sideways or hesitate before a rush. Watch the shoulders. When they bunch up for a leap or swipe, sidestep and shoot during recovery.
+
+The interval between spawns drops from 3.6 seconds toward half a second as you approach 100 kills. The HUD tracks health and kills. At zero health the run ends. **Play Again** starts a fresh run.
 
 **The A-30 field camera** holds 30 exposures per card. Semi takes one photograph per press. Hold Shoot in Auto for up to ten per second. Each shot drives a single light pulse, shutter sound, camera kick, LCD write cue and image capture. A slow renderer reduces the rate to preserve a dark frame between pulses. **Auto produces rapid flashes.** New profiles use reduced intensity. Adjust Shutter flash in Settings.
 
@@ -44,7 +46,7 @@ Blender renders of the game models show the windup pose and card hardware. Godot
 
 | Gremlin preparing to leap | A-30 and 512 MB SD card |
 | --- | --- |
-| ![Gremlin with raised arms](docs/creature-windup.webp) | ![A-30 with the card cover open](docs/camera.webp) |
+| ![Banded ears, scaly shoulders and a low crouch](docs/creature-windup.webp) | ![A-30 with the card cover open](docs/camera.webp) |
 
 ### Graphics
 
@@ -57,10 +59,13 @@ Open `project.godot` in Godot **4.6.3**. Import the project, check both input mo
 ```sh
 godot --headless --editor --import --quit
 godot --headless --script res://tests/smoke.gd
+godot --headless --fixed-fps 60 --script res://tests/gremlin_motion.gd
 godot --headless --fixed-fps 60 --script res://tests/survival.gd
 ```
 
-The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_camera_model.py`, `tools/make_player_hands.py`, and `tools/make_gremlin.py` regenerate them in Blender. `tools/make_gremlin_surfaces.py` generates the skin relief and creature audio with NumPy, SciPy, Pillow, and FFmpeg.
+The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_camera_model.py`, `tools/make_player_hands.py`, and `tools/make_gremlin.py` regenerate them in Blender. `tools/make_gremlin_surfaces.py` generates the skin relief and creature audio with NumPy, SciPy, Pillow, and FFmpeg. Pass `--skin-only` to rebuild just the three-channel map of scales, folds and mottling.
+
+The gremlins cover 1.91–2.20, 2.39–2.83 or 3.08–3.58 meters per second at the start of a round. The chase speeds increase with kills, with short bursts capped at 4.85 m/s. Each creature chooses its own leading side, stride length and timing. The foot and hand poses follow distance traveled. The motion test replays seeded approaches and checks for planted hands, lateral movement, committed attacks, dodges and falls.
 
 The SD face uses the supplied photograph in `art/equipment/sd_front.jpg`. The Blender generator maps it by pixel coordinates, and Godot applies it to the printed surface.
 

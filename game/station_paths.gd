@@ -46,10 +46,26 @@ func nearest(pos: Vector3) -> Vector2i:
 	return Vector2i.ZERO
 
 
+func walkable(pos: Vector3) -> bool:
+	var cell := Vector2i((Vector2(pos.x, pos.z) / CELL).round())
+	return grid.is_in_boundsv(cell) and not grid.is_point_solid(cell)
+
+
 func waypoint(pos: Vector3, target: Vector3) -> Vector3:
+	# In the open, let a feint carry through instead of steering back to a
+	# neighbouring grid cell on each path refresh. Solids include hull clearance.
+	var goal := Vector3(target.x, 0.0, target.z)
+	var steps := ceili(pos.distance_to(goal) / (CELL * 0.5))
+	var clear := true
+	for i in range(1, steps + 1):
+		if not walkable(pos.lerp(goal, float(i) / steps)):
+			clear = false
+			break
+	if clear:
+		return goal
 	var path := grid.get_point_path(nearest(pos), nearest(target))
 	if path.size() < 4:
-		return Vector3(target.x, 0.0, target.z)
+		return goal
 	# Don't cut diagonal corners on the approach to a turn.
 	var step := 1
 	while step < mini(5, path.size() - 1) and (path[step] - path[0]).normalized().dot((path[step + 1] - path[step]).normalized()) > 0.99:

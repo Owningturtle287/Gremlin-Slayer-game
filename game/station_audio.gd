@@ -1,6 +1,11 @@
 extends Node
 
-const RATE := 22050
+const RATE := 48000
+const ROOM := &"Station"
+const SCORE = preload("res://art/audio/relay_after_hours.ogg")
+const SELECT = preload("res://art/audio/switch_select.ogg")
+const RETURN = preload("res://art/audio/switch_return.ogg")
+const DEPLOY = preload("res://art/audio/switch_deploy.ogg")
 const STEPS := [
 	preload("res://art/audio/concrete_01.ogg"), preload("res://art/audio/concrete_04.ogg"),
 	preload("res://art/audio/concrete_02.ogg"), preload("res://art/audio/concrete_05.ogg"),
@@ -15,6 +20,11 @@ const SINGLE_SHUTTER = preload("res://art/audio/shutter_single.wav")
 
 var ambience: AudioStreamPlayer
 var foley: AudioStreamPlayer
+var music: AudioStreamPlayer
+var reflections: AudioEffectReverb
+var hall_mix := 0.0
+var score_target := 0.0
+var score_gain := 0.0
 var voices: AudioStreamPlaybackPolyphonic
 var camera_cues := {}
 var step_index := 0
@@ -23,10 +33,19 @@ var loudness := 0.8
 
 
 func _ready() -> void:
+	reflections = AudioServer.get_bus_effect(AudioServer.get_bus_index(ROOM), 1) as AudioEffectReverb
+	music = AudioStreamPlayer.new()
+	music.stream = SCORE
+	music.volume_db = -80.0
+	music.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	music.bus = ROOM
+	add_child(music)
 	ambience = AudioStreamPlayer.new()
+	ambience.bus = ROOM
 	# Stream playback also routes browser audio through the master limiter.
 	ambience.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	foley = AudioStreamPlayer.new()
+	foley.bus = ROOM
 	var mixer := AudioStreamPolyphonic.new()
 	mixer.polyphony = 12
 	foley.stream = mixer
@@ -39,20 +58,73 @@ func _ready() -> void:
 		camera_cues[cue[0]] = make_sound(cue[0], cue[1], 40 + camera_cues.size() * 13)
 	set_level(loudness)
 	if DisplayServer.get_name() != "headless":
-		ambience.play()
-		foley.play()
-		voices = foley.get_stream_playback() as AudioStreamPlaybackPolyphonic
+		start_mix()
+
+
+func start_mix() -> void:
+	ambience.play()
+	foley.play()
+	voices = foley.get_stream_playback() as AudioStreamPlaybackPolyphonic
+
+
+func set_title(enabled: bool) -> void:
+	score_target = 1.0 if enabled else 0.0
+	if enabled and voices and not music.playing:
+		music.play()
+
+
+func _process(delta: float) -> void:
+	if score_target == score_gain:
+		return
+	score_gain = move_toward(score_gain, score_target, delta * (1.8 if score_target > 0.0 else 0.84))
+	update_music_level()
+	if score_gain == 0.0:
+		music.stop()
+
+
+func update_music_level() -> void:
+	music.volume_db = linear_to_db(maxf(loudness * 0.48 * score_gain, 0.0001))
+
+
+func update_room(listener_z: float, delta: float) -> void:
+	# The narrow corridor opens onto the wide junction at z = -11.
+	# Keep early taps fixed to avoid pitch bends during a sprint.
+	var spacious := 1.0 - smoothstep(-14.0, -8.5, listener_z)
+	var blend := move_toward(hall_mix, spacious, delta * 1.6)
+	if blend == hall_mix:
+		return
+	hall_mix = blend
+	reflections.room_size = lerpf(0.64, 0.82, blend)
+	reflections.wet = lerpf(0.21, 0.26, blend)
+	reflections.damping = lerpf(0.52, 0.40, blend)
+
+
+func button_press(action: String) -> void:
+	if action in ["launch", "retry"]:
+		play(DEPLOY, 0.75)
+	elif action in ["back", "main", "close_gallery", "previous_photo", "lobby"]:
+		play(RETURN, 0.56)
+	else:
+		play(SELECT, 0.56)
 
 
 func _exit_tree() -> void:
+	music.stop()
 	ambience.stop()
 	foley.stop()
+	voices = null
 
 
 func set_level(level: float) -> void:
 	loudness = level
+	update_music_level()
 	AudioServer.set_bus_mute(0, level <= 0.0)
 	ambience.volume_db = linear_to_db(maxf(level * 0.43, 0.0001))
+
+
+func play(clip: AudioStream, gain: float, pitch := 1.0) -> void:
+	if voices and loudness > 0.001:
+		voices.play_stream(clip, 0.0, linear_to_db(loudness * gain), pitch, AudioServer.PLAYBACK_TYPE_STREAM, ROOM)
 
 
 func play_cue(cue: String) -> void:
@@ -60,20 +132,19 @@ func play_cue(cue: String) -> void:
 		return
 	match cue:
 		"shutter":
-			voices.play_stream(SINGLE_SHUTTER, 0.0, linear_to_db(loudness * 0.54))
+			play(SINGLE_SHUTTER, 0.54)
 		"shutter_burst":
-			voices.play_stream(BURST_SHUTTERS[shutter_index], 0.0, linear_to_db(loudness * 0.45))
+			play(BURST_SHUTTERS[shutter_index], 0.45)
 			shutter_index = (shutter_index + 1) % BURST_SHUTTERS.size()
 		_:
-			voices.play_stream(camera_cues[cue], 0.0, linear_to_db(loudness * 0.55))
+			play(camera_cues[cue], 0.55)
 
 
 func footstep(weight: float) -> void:
 	if not voices or loudness <= 0.001:
 		return
 	var pitch := lerpf(0.92, 1.08, weight) + (step_index % 3 - 1) * 0.024
-	var gain := loudness * lerpf(0.072, 0.27, weight)
-	voices.play_stream(STEPS[step_index], 0.0, linear_to_db(gain), pitch)
+	play(STEPS[step_index], lerpf(0.072, 0.27, weight), pitch)
 	step_index = (step_index + 1) % STEPS.size()
 
 

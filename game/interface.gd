@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 signal command(action: String)
+signal menu_press(action: String)
 signal preference(key: String, value: Variant)
 
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
@@ -275,6 +276,8 @@ func add_touch_button(parent: Control, words: String, action: String, anchor: Ve
 	widget.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	style_button(widget, primary)
 	place(parent, widget, anchor, offset, bounds)
+	if action == "pause":
+		widget.button_down.connect(func() -> void: menu_press.emit(action))
 	if action == "shutter":
 		widget.button_down.connect(func() -> void: command.emit("shutter_down"))
 		widget.button_up.connect(func() -> void: command.emit("shutter_up"))
@@ -414,6 +417,7 @@ func options(caption: String, key: String, values: Array, selected: int, disable
 	select.disabled = disabled
 	style_button(select, false)
 	row.add_child(select)
+	select.button_down.connect(func() -> void: menu_press.emit("select"))
 	select.item_selected.connect(func(index: int) -> void: preference.emit(key, index))
 
 
@@ -436,6 +440,9 @@ func slider(caption: String, key: String, low: float, high: float, value: float)
 	slider_control.add_theme_stylebox_override("grabber_area", fill_style)
 	slider_control.add_theme_stylebox_override("grabber_area_highlight", fill_style)
 	row.add_child(slider_control)
+	slider_control.drag_ended.connect(func(changed: bool) -> void:
+		if changed:
+			menu_press.emit("select"))
 	slider_control.value_changed.connect(func(amount: float) -> void: preference.emit(key, amount))
 
 
@@ -485,6 +492,7 @@ func make_button(words: String, action: String, primary := false) -> Button:
 	widget.custom_minimum_size = Vector2(0, 48)
 	widget.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	style_button(widget, primary)
+	widget.button_down.connect(func() -> void: menu_press.emit(action))
 	widget.pressed.connect(func() -> void: command.emit(action))
 	return widget
 

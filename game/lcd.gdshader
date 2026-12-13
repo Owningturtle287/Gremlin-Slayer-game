@@ -34,7 +34,20 @@ float sight(vec2 offset) {
 // the unmarked sensor texture. Lift the shadows without clipping the flash.
 vec3 viewfinder(vec2 uv) {
 	vec3 c = texture(feed, uv).rgb;
-	if (aim > 0.5) {
+	// Integrate the area covered by a display pixel when the HD panel is
+	// viewed at a steep reduction. Avoid aliasing without frame blending.
+	vec2 across = dFdx(uv);
+	vec2 down = dFdy(uv);
+	vec2 pixels = vec2(textureSize(feed, 0));
+	if (max(length(across*pixels), length(down*pixels)) > 2.35) {
+		vec2 a = across * 0.36;
+		vec2 b = down * 0.36;
+		c += texture(feed, uv+a).rgb + texture(feed, uv-a).rgb
+				+ texture(feed, uv+b).rgb + texture(feed, uv-b).rgb
+				+ texture(feed, uv+a+b).rgb + texture(feed, uv+a-b).rgb
+				+ texture(feed, uv-a+b).rgb + texture(feed, uv-a-b).rgb;
+		c /= 9.0;
+	} else {
 		vec2 dx = vec2(1.0 / float(textureSize(feed, 0).x), 0.0);
 		vec2 dy = vec2(0.0, 1.0 / float(textureSize(feed, 0).y));
 		vec3 average = (texture(feed, uv + dx).rgb + texture(feed, uv - dx).rgb
@@ -47,7 +60,7 @@ vec3 viewfinder(vec2 uv) {
 	}
 	c = max(c, vec3(0.0));
 	float light = dot(c, vec3(0.2126, 0.7152, 0.0722));
-	float lift = mix(1.35, 1.70, aim);
+	float lift = mix(1.80, 1.70, aim);
 	c *= lift / (1.0 + (lift - 1.0) * light);
 	return pow(c, vec3(0.86)) + vec3(0.003, 0.006, 0.007);
 }

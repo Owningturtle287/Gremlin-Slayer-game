@@ -95,9 +95,7 @@ func test_display() -> void:
 	var original_fov := camera.fov
 	var original_quality: int = rig.quality
 	var original_preview: bool = rig.render_preview
-	var original_mobile: bool = rig.mobile
 	rig.quality = 1
-	rig.mobile = false
 	rig.render_preview = true
 	rig.set_aim(true)
 	camera.fov = 52.0
@@ -108,8 +106,8 @@ func test_display() -> void:
 			rig.update_pose(1.0 / rate, 0.0, Vector2.ZERO, camera)
 			check(rig.sensor_view.render_target_update_mode == SubViewport.UPDATE_ONCE, "raise requests every frame")
 			check(rig.photo_flash.global_transform.is_equal_approx(rig.sensor.global_transform), "current lens drives flash")
-		var expected := Vector2i(576, 360) if rate == 30.0 else Vector2i(768, 480)
-		check(rig.sensor_view.size == expected, "adaptive preview at %s Hz" % rate)
+		var expected := Vector2i(1280, 800)
+		check(rig.sensor_view.size == expected, "raised HD display at %s Hz" % rate)
 	var center: Vector3 = rig.prop.PANEL_CENTER
 	var edge: Vector3 = Vector3.UP * rig.prop.PANEL_SIZE.y * 0.5
 	var upper := camera.unproject_position(rig.prop.frame.to_global(center + edge))
@@ -128,26 +126,44 @@ func test_display() -> void:
 		check(absf(displayed / outer - 1.0) < 0.04, "raised subject scale at %s m" % distance)
 	rig.set_aim(false)
 	camera.fov = original_fov
-	var refreshes := 0
-	for frame in 120:
-		rig.sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		rig.update_pose(DT, 0.0, Vector2.ZERO, camera)
-		if frame == 5:
-			check(rig.sensor_view.size.x == 768, "quick re-aim does not resize")
-		if rig.sensor_view.render_target_update_mode == SubViewport.UPDATE_ONCE:
-			refreshes += 1
-	check(refreshes >= 29 and refreshes <= 32 and rig.sensor_view.size.x == 480, "hip view saves render passes")
+	for rate in [30.0, 60.0, 120.0]:
+		for preset in 3:
+			rig.quality = preset
+			for frame in int(rate * 1.5):
+				rig.sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				rig.update_pose(1.0/rate, 0.4, Vector2(0.04, 0.0), camera)
+				check(rig.sensor_view.size == Vector2i(1280, 800), "HD at hip, including after sustained load")
+				check(rig.sensor_view.render_target_update_mode == SubViewport.UPDATE_ONCE, "hip refreshes every frame")
+				check(not rig.photo_pending, "live preview never queues a photo")
+	rig.sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	rig.reloading = true
+	rig.update_sensor()
+	check(rig.sensor_view.render_target_update_mode == SubViewport.UPDATE_DISABLED, "card change hides the live feed")
+	rig.reloading = false
 	rig.quality = original_quality
 	rig.render_preview = original_preview
-	rig.mobile = original_mobile
+	rig.update_pose(DT, 0.0, Vector2.ZERO, camera)
 
 
 func test_voices(victim: Gremlin) -> void:
+	check(victim.voice.get_parent() == victim.head and victim.voice.bus == &"Station" and victim.claws.bus == &"Station",
+		"mouth and contact sounds share the station reflections")
+	var original := victim.position
+	# From behind the corridor wall, then out in the open.
+	victim.position = Vector3(7.0, 0.0, 1.0)
+	victim.update_acoustics(0.15)
+	var muffled := victim.voice.volume_db
+	check(victim.occlusion == 1.0 and victim.voice.attenuation_filter_cutoff_hz < 2000, "wall muffles speech")
+	victim.position = game.player.global_position + Vector3.FORWARD * 2.5
+	victim.update_acoustics(0.15)
+	check(victim.occlusion == 0.0 and victim.voice.volume_db > muffled and victim.voice.attenuation_filter_cutoff_hz >= 11000,
+		"clear line restores presence")
+	victim.position = original
 	var bank = Gremlin.VOICES
 	var calls: Array = bank.CACKLES + bank.TAUNTS + bank.LEAPS + bank.SWIPES + bank.SCREECHES + bank.DEATH_CRIES
 	check(calls.size() == 22 and calls.size() == bank.KEYS.size(), "voice bank and jaw timing count")
 	for clip: AudioStream in calls:
-		check(absf(bank.KEYS[clip].length() * 0.04 - clip.get_length()) < 0.22, "voice timing")
+		check(absf(bank.KEYS[clip].length() * 0.04 - clip.get_length()) < 0.085, "voice timing without baked echoes")
 	for family in [bank.CACKLES, bank.TAUNTS, bank.LEAPS, bank.SWIPES]:
 		var previous: AudioStream
 		for i in 12:

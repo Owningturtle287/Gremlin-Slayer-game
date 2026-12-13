@@ -1,4 +1,4 @@
-[gd_resource type="AudioBusLayout" load_steps=2 format=3]
+[gd_resource type="AudioBusLayout" load_steps=4 format=3]
 
 [sub_resource type="AudioEffectHardLimiter" id="HardLimiter_mix"]
 resource_name = "Output headroom"
@@ -6,6 +6,36 @@ pre_gain_db = 5.0
 ceiling_db = -1.0
 release = 0.12
 
+[sub_resource type="AudioEffectDelay" id="Delay_walls"]
+resource_name = "Concrete reflections"
+dry = 1.0
+tap1_active = true
+tap1_delay_ms = 23.0
+tap1_level_db = -16.5
+tap1_pan = -0.53
+tap2_active = true
+tap2_delay_ms = 62.0
+tap2_level_db = -20.0
+tap2_pan = 0.67
+feedback_active = false
+
+[sub_resource type="AudioEffectReverb" id="Reverb_station"]
+resource_name = "Relay Station 07"
+predelay_msec = 31.0
+predelay_feedback = 0.14
+room_size = 0.64
+damping = 0.52
+spread = 1.0
+hipass = 0.19
+dry = 1.0
+wet = 0.21
+
 [resource]
 bus/0/effect/0/effect = SubResource("HardLimiter_mix")
 bus/0/effect/0/enabled = true
+bus/1/name = &"Station"
+bus/1/send = &"Master"
+bus/1/effect/0/effect = SubResource("Delay_walls")
+bus/1/effect/0/enabled = true
+bus/1/effect/1/effect = SubResource("Reverb_station")
+bus/1/effect/1/enabled = true

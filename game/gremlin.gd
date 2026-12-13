@@ -127,6 +127,10 @@ var head: Node3D
 var jaw: Node3D
 var voice: AudioStreamPlayer3D
 var claws: AudioStreamPlayer3D
+var voice_gain := 0.0
+var acoustic_timer := 0.0
+var obstructed := false
+var occlusion := 0.0
 var eyes: Array[Node3D] = []
 var ears: Array[Node3D] = []
 var arms: Array[Node3D] = []
@@ -209,14 +213,18 @@ func _ready() -> void:
 	focus.add_to_group("photo_focus_targets")
 	voice = AudioStreamPlayer3D.new()
 	voice.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	voice.bus = &"Station"
 	voice.name = "CreatureVoice"
 	voice.position = Vector3(0.0, 0.11, 0.11)
 	voice.unit_size = 4.5
 	voice.max_distance = 19.0
-	voice.attenuation_filter_cutoff_hz = 5200.0
+	voice.attenuation_filter_cutoff_hz = 12000.0
+	voice.attenuation_filter_db = -9.0
+	voice.panning_strength = 1.15
 	head.add_child(voice)
 	claws = AudioStreamPlayer3D.new()
 	claws.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	claws.bus = &"Station"
 	claws.unit_size = 3.2
 	claws.max_distance = 11.0
 	add_child(claws)
@@ -269,13 +277,34 @@ func set_active(enabled: bool) -> void:
 
 func set_volume(level: float) -> void:
 	var gain := linear_to_db(maxf(level, 0.0001))
-	voice.volume_db = gain - 5.5
+	voice_gain = gain - 5.5
+	voice.volume_db = voice_gain - 7.0 * occlusion
 	claws.volume_db = gain - (6.0 if state == State.FALL else 19.0)
+
+
+func update_acoustics(delta: float) -> void:
+	# Trace from the animated mouth to the listener, only for audible calls.
+	# Filter the direct path before it excites the shared room reflections.
+	acoustic_timer -= delta
+	if acoustic_timer <= 0.0:
+		acoustic_timer = 0.12
+		var ray := PhysicsRayQueryParameters3D.create(voice.global_position,
+			observer.camera.global_position, 1, [get_rid(), observer.get_rid()])
+		obstructed = not get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+	var amount := move_toward(occlusion, float(obstructed), delta * 8.0)
+	if amount == occlusion:
+		return
+	occlusion = amount
+	voice.volume_db = voice_gain - 7.0 * occlusion
+	voice.attenuation_filter_cutoff_hz = lerpf(12000.0, 1550.0, occlusion)
+	voice.attenuation_filter_db = lerpf(-9.0, -30.0, occlusion)
 
 
 func _physics_process(delta: float) -> void:
 	elapsed += delta
 	age += delta
+	if voice.playing:
+		update_acoustics(delta)
 	cry_time = maxf(0.0, cry_time - delta)
 	if state == State.FALL:
 		update_fall(delta)
@@ -294,7 +323,7 @@ func _physics_process(delta: float) -> void:
 	var reach := 11.0 if observer.equipment.quality == 2 else 8.0
 	set_shadows(distance < (reach + 1.0 if shadowed else reach))
 	pose_delay += delta
-	if state == State.HUNT and distance > 6.0 and elapsed > delta and hit_reaction < 0.06:
+	if state == State.HUNT and distance > 6.0 and elapsed > delta and hit_reaction < 0.06 and not voice.playing:
 		var interval := 0.049 if distance > 13.0 else 0.032
 		# A distant subject can still fill the center of the raised LCD.
 		if pose_delay < interval and not (observer.equipment.aiming and observer.equipment.sensor.is_position_in_frustum(focus.global_position)):
@@ -347,7 +376,7 @@ func collapse() -> void:
 	claws.stop()
 	claws.stream = IGNITION
 	claws.pitch_scale = random.randf_range(0.93, 1.06)
-	claws.volume_db = voice.volume_db - 0.5
+	claws.volume_db = voice_gain - 0.5
 	if DisplayServer.get_name() != "headless":
 		claws.play()
 	velocity = Vector3.ZERO
@@ -561,8 +590,8 @@ func screech(fatal: bool) -> void:
 	var clips := VOICES.DEATH_CRIES if fatal else VOICES.SCREECHES
 	last_cry = choose_clip(clips, last_cry)
 	start_clip(last_cry)
-	# The final 210 ms is the baked tunnel echo. It can yield to a fresh hit.
-	cry_time = (last_cry.get_length() - 0.21) / voice.pitch_scale
+	# Reflections now decay on the room bus after the direct cry ends.
+	cry_time = last_cry.get_length() / voice.pitch_scale
 
 
 func choose_clip(clips: Array, previous: AudioStream) -> AudioStream:
@@ -584,11 +613,14 @@ func play_voice(clips: Array, attacking: bool) -> void:
 
 
 func start_clip(clip: AudioStream) -> void:
+	acoustic_timer = 0.0
 	voice.stop()
 	voice.stream = clip
 	voice.pitch_scale = vocal_pitch * random.randf_range(0.984, 1.0)
 	mouth_track = VOICES.KEYS[clip]
 	if DisplayServer.get_name() != "headless":
+		if Engine.is_in_physics_frame():
+			update_acoustics(0.13)
 		voice.play()
 
 

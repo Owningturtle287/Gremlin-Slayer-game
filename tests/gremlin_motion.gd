@@ -92,6 +92,9 @@ func approach(variation: int, dodge: bool) -> void:
 				if hand.distance_to(previous) < 0.001 and hand.y < 0.20:
 					contacts += 1
 		elif gremlin.state == Gremlin.State.COIL and not ready:
+			var cues := Gremlin.VOICES.LEAPS if gremlin.leap else Gremlin.VOICES.SWIPES
+			check(gremlin.voice.stream in cues, "attack windup plays its own vocalization")
+			check(gremlin.voice.pitch_scale <= 1.0, "attack does not speed up the voice")
 			locked = gremlin.attack_axis
 			ready = true
 			if dodge:

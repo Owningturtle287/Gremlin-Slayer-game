@@ -98,11 +98,12 @@ func _process(delta: float) -> void:
 	head.global_position = get_global_transform_interpolated().origin + shift
 	turn_lean = lerpf(turn_lean, clampf(look.x * 0.32, -0.022, 0.022), 1.0 - exp(-12.0 * delta))
 	strafe_lean = lerpf(strafe_lean, clampf(swivel * 0.0053, -0.024, 0.024), 1.0 - exp(-8.0 * delta))
-	camera.rotation.x = clampf(pitch + (equipment.view_pitch() - heel_strike * 0.006 * foot_weight) * motion, -1.5, 1.5)
 	flinch *= exp(-7.0 * delta)
 	camera.rotation.z = (flinch + weight_shift * 0.009 * foot_weight - strafe_lean + turn_lean) * motion
 	var fov := 64.0 + smoothstep(3.30, 5.4, speed) * 4.6
 	camera.fov = lerpf(camera.fov, 52.0 if equipment.aiming else fov, 1.0 - exp(-8.0 * delta))
+	var dip: float = (equipment.view_pitch() - heel_strike * 0.006 * foot_weight) * motion
+	camera.rotation.x = clampf(pitch + dip - equipment.framing_pitch(camera.fov), -1.5, 1.5)
 	equipment.update_pose(delta, foot_weight, look * 4.8, camera)
 
 

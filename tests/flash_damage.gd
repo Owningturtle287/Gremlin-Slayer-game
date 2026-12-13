@@ -69,7 +69,7 @@ func test_sway() -> void:
 		for frame in 180:
 			rig.update_pose(DT, 0.0, Vector2.ZERO, game.player.camera)
 			if frame > 45:
-				energy[index] += rig.sight_shift.length_squared()
+				energy[index] += rig.prop.optical_sway.length_squared()
 		var axis: Vector3 = eye.basis.inverse() * (-rig.sensor.global_basis.z)
 		var offset := Vector2(axis.x, -axis.y) / (-axis.z * 2.0 * tan(deg_to_rad(game.player.camera.fov) * 0.5))
 		check(offset.is_equal_approx(rig.sight_shift), "sensor, HUD and light axis agree")
@@ -77,8 +77,17 @@ func test_sway() -> void:
 	check(energy[0] > energy[1] * 5.0 and energy[1] > 0.0, "aim steadies breathing sway")
 	rig.prop.motion = 0.0
 	rig.set_aim(false)
-	rig.update_pose(DT, 0.0, Vector2.ZERO, game.player.camera)
-	check(rig.sight_shift == Vector2.ZERO, "reduced motion removes sway")
+	for frame in 80:
+		rig.update_pose(DT, 0.0, Vector2.ZERO, game.player.camera)
+	var sight: Control = game.interface.reticle
+	var screen := sight.get_viewport().get_visible_rect().size
+	check(rig.sight_shift.is_equal_approx(Vector2(0, 0.06)), "reduced motion keeps the lowered hip mark steady")
+	check(is_equal_approx(sight.extent * 2, screen.y * 0.17), "hip brackets at half size")
+	check(sight.global_position.is_equal_approx(screen * Vector2(0.5, 0.56)), "lower hip sight")
+	check(is_equal_approx(rig.prop.lcd.get_shader_parameter("half_extent"), 0.27), "LCD size stays unchanged")
+	var world_point: Vector3 = rig.sensor.global_position - 5.0 * rig.sensor.global_basis.z
+	var projected: Vector2 = game.player.camera.unproject_position(world_point)
+	check(sight.global_position.distance_to(projected) < 0.01, "visible plus and exposure coincide")
 
 
 func hit_series(region: String, expected: float, count: int, aimed: bool) -> void:
@@ -94,9 +103,11 @@ func hit_series(region: String, expected: float, count: int, aimed: bool) -> voi
 	rig.aiming = aimed
 	var previous: int = session.kills
 	var axis := eye.looking_at(point)
+	var hip_angle := atan(Profile.HIP_DROP * 2.0 * tan(deg_to_rad(game.player.camera.fov) * 0.5))
+	var hip_view := axis.rotated_local(Vector3.RIGHT, hip_angle)
 	for n in count:
 		# Deliberately offset the player view while using the LCD.
-		session.frame_shot(eye if aimed else axis, axis, enemy.focus)
+		session.frame_shot(eye if aimed else hip_view, axis, enemy.focus)
 		session._physics_process(DT)
 		check(is_equal_approx(enemy.health, 300.0 - (n + 1) * expected),
 			"%s shot %d left %.3f" % [region, n + 1, enemy.health])
@@ -149,10 +160,20 @@ func run() -> void:
 		await physics_frame
 	check(clock == victim.effects.clock, "pause freezes particle age")
 	game.resume()
-	check(Gremlin.CALLS.size() == Gremlin.ENVELOPES.KEYS.size(), "one jaw envelope per voice")
-	for i in Gremlin.CALLS.size():
-		var duration: float = Gremlin.CALLS[i].get_length()
-		check(absf(Gremlin.ENVELOPES.KEYS[i].length() * 0.04 - duration) < 0.22, "voice timing")
+	var bank = Gremlin.VOICES
+	var calls: Array = bank.CACKLES + bank.TAUNTS + bank.LEAPS + bank.SWIPES
+	check(calls.size() == 13 and calls.size() == bank.KEYS.size(), "voice bank and jaw timing count")
+	for clip: AudioStream in calls:
+		check(absf(bank.KEYS[clip].length() * 0.04 - clip.get_length()) < 0.22, "voice timing")
+	for family in [bank.CACKLES, bank.TAUNTS, bank.LEAPS, bank.SWIPES]:
+		var previous: AudioStream
+		for i in 12:
+			victim.play_voice(family, family == bank.LEAPS or family == bank.SWIPES)
+			var current := victim.voice.stream
+			check(current in family and previous != current, "rotate calls within the correct family")
+			check(victim.voice.pitch_scale > 0.9 and victim.voice.pitch_scale <= 1.0, "keep the low voice register")
+			check(victim.mouth_track == bank.KEYS[current], "synchronize the selected clip")
+			previous = current
 	for path in ["cinders", "char", "hand_skin", "lcd", "viewmodel_sleeve"]:
 		var shader: Shader = load("res://game/" + path + ".gdshader")
 		check(shader.get_shader_uniform_list().size() > 0, "shader uniforms for " + path)

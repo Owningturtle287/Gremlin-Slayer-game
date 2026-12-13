@@ -9,11 +9,11 @@ from mathutils import Vector
 OUT = Path(__file__).resolve().parents[1] / "art/creatures"
 rng = random.Random(90215)
 TAU = math.tau
-HIDE = (0.111, 0.107, 0.098)
-OCHRE = (0.34, 0.218, 0.135)
+HIDE = (0.056, 0.048, 0.046)
+OCHRE = (0.42, 0.233, 0.103)
 BONE = (0.54, 0.389, 0.244)
-MEMBRANE = (0.44, 0.207, 0.149)
-CLAW = (0.043, 0.039, 0.035)
+MEMBRANE = (0.56, 0.238, 0.164)
+CLAW = (0.015, 0.011, 0.012)
 
 
 def mix(a, b, t):
@@ -24,8 +24,8 @@ def pigment(point, dark=HIDE, light=OCHRE, amount=0.0):
     x, y, z = point
     wrinkle = math.sin(47 * x + 31 * z + 11 * y) * math.sin(38 * z - 23 * y)
     blotch = math.sin(19 * x - 27 * z + math.sin(26 * y)) * math.sin(13 * x + 22 * z)
-    t = min(1.0, max(0.0, amount + 0.18 * blotch))
-    return tuple(max(0.01, value * (1.0 + 0.15 * wrinkle)) for value in mix(dark, light, t))
+    t = min(1.0, max(0.0, amount + 0.24 * blotch))
+    return tuple(max(0.01, value * (1.0 + 0.23 * wrinkle)) for value in mix(dark, light, t))
 
 
 def material(name, roughness):
@@ -122,15 +122,15 @@ bpy.ops.object.delete(use_global=False)
 MATERIALS = [material("Gremlin Hide", 0.68), material("Gremlin Ear", 0.61),
              material("Gremlin Enamel", 0.31), material("Gremlin Wet", 0.25),
              material("Gremlin Iris", 0.28)]
-skin = lambda p: pigment(p, amount=0.16)
-dark = lambda p: pigment(p, (0.067, 0.064, 0.058), HIDE, 0.25)
+skin = lambda p: pigment(p, amount=0.065)
+dark = lambda p: pigment(p, (0.019, 0.015, 0.016), HIDE, 0.25)
 horn = lambda p: pigment(p, CLAW, BONE, 0.18)
 root = joint("Anatomy", (0, 0, 0))
 hips = joint("Pelvis", (0, 0.028, 0.656), root)
 chest = joint("Chest", (0, 0.018, 0.79), hips)
 
 body = Part(hips)
-body.oval((0, 0.023, 0.687), (0.196, 0.109, 0.163), skin, rows=18, sides=30)
+body.oval((0, 0.023, 0.687), (0.168, 0.119, 0.153), skin, rows=18, sides=30)
 body.finish()
 
 torso = Part(chest)
@@ -139,19 +139,30 @@ torso.tube([(0, 0.025, 0.69), (0, 0.024, 0.735), (0, 0.024, 0.795),
             (0, -0.001, 1.076), (0, -0.004, 1.134), (0, -0.038, 1.195),
             (0, -0.059, 1.281)],
            [(0.062, 0.064), (0.13, 0.091), (0.151, 0.107), (0.162, 0.116),
-            (0.188, 0.121), (0.222, 0.123), (0.236, 0.124), (0.207, 0.119),
+            (0.188, 0.121), (0.230, 0.144), (0.255, 0.139), (0.223, 0.123),
             (0.132, 0.103), (0.059, 0.077)],
            lambda p: pigment(p, amount=max(0, min(0.98, (-p[1] - 0.017) * 13
                                      - abs(p[0]) * 2.0 + 0.11 * math.sin(p[2] * 69)))),
            sides=52)
-for i in range(7):
-    z = 0.775 + i * 0.047
-    width = 0.112 + i * 0.009
-    cheek = [(width * s, -0.094 * (1 - s * s) - 0.027, z + 0.033 * abs(s) ** 1.45)
-             for s in [j / 8 for j in range(-8, 9)]]
-    torso.tube(cheek, [(0.002 + 0.013 * math.sin(j * math.pi / 16),
-                         0.002 + 0.018 * math.sin(j * math.pi / 16)) for j in range(17)],
-               lambda p: pigment(p, amount=0.90 - abs(p[0]) * 3.8), sides=9)
+# The folds taper into the flanks rather than projecting from the sternum.
+for i in range(5):
+    z = 0.755 + i * 0.040
+    width = 0.128 + i * 0.011
+    fold = [(width * t, -(0.085 + i * 0.004) * (1 - t * t) - 0.004,
+             z + 0.036 * abs(t) ** 1.55 + 0.004 * math.sin(4*t+i))
+            for t in [j / 10 for j in range(-10, 11)]]
+    torso.tube(fold, [(0.002 + 0.021 * math.sin(j * math.pi / 20),
+                       0.002 + 0.018 * math.sin(j * math.pi / 20)) for j in range(21)],
+               lambda p: pigment(p, amount=0.73 - abs(p[0]) * 4.7), sides=10)
+for side in (-1, 1):
+    torso.oval((side * .097, -.071, 1.039), (.139, .071, .090),
+               lambda p: pigment(p, amount=1.04 - abs(p[0])*4.6), rows=13, sides=20, tilt=side*.31)
+    # Throat tendons tie the skull into the sloped shoulders.
+    for k in range(3):
+        torso.tube([(side*.022, -.12, 1.012+k*.021), (side*.067, -.131, 1.10+k*.017),
+                    (side*.115, -.086, 1.142+k*.016), (side*.13, -.06, 1.20+k*.02)],
+                   [(.003,.002),(.013,.009),(.016,.015),(.007,.007)],
+                   lambda p: pigment(p, amount=.23), sides=9)
 for side in (-1, 1):
     for i in range(7):
         z = 0.83 + i * 0.045
@@ -167,12 +178,12 @@ torso.finish()
 head_center = (0, -0.045, 1.222)
 head = joint("Head", head_center, chest)
 face = Part(head)
-face.oval((0, -0.04, 1.361), (0.227, 0.144, 0.191), skin, rows=25, sides=42, relief=0.05)
-face.oval((0, -0.118, 1.461), (0.100, 0.077, 0.088), dark, rows=15, sides=22)
-face.oval((0, -0.159, 1.343), (0.166, 0.088, 0.047), dark,
+face.oval((0, -0.04, 1.361), (0.219, 0.146, 0.155), skin, rows=25, sides=42, relief=0.05)
+face.oval((0, -0.118, 1.451), (0.093, 0.067, 0.063), dark, rows=15, sides=22)
+face.oval((0, -0.159, 1.343), (0.170, 0.094, 0.043), dark,
           rows=19, sides=36, relief=0.06)
 for side in (-1, 1):
-    face.oval((side * 0.142, -0.096, 1.360), (0.086, 0.097, 0.111), skin,
+    face.oval((side * 0.142, -0.096, 1.360), (0.080, 0.088, 0.088), skin,
               rows=16, sides=26, tilt=-side * 0.43, relief=0.048)
     face.oval((side * 0.108, -0.149, 1.427), (0.084, 0.064, 0.052), dark,
               rows=13, sides=26, tilt=side * 0.44)
@@ -193,14 +204,28 @@ for side in (-1, 1):
     brow = [(side * x, y, z) for x, y, z in
             [(0.023, -0.184, 1.441), (0.056, -0.215, 1.454), (0.094, -0.217, 1.479),
              (0.143, -0.191, 1.506), (0.191, -0.143, 1.518), (0.225, -0.071, 1.505)]]
-    face.tube(brow, [(0.011, 0.017), (0.022, 0.029), (0.024, 0.030),
+    face.tube(brow, [(0.015, 0.019), (0.023, 0.034), (0.022, 0.030),
                      (0.021, 0.029), (0.014, 0.019), (0.002, 0.002)],
-              lambda p: pigment(p, amount=0.41), sides=20)
+              lambda p: pigment(p, amount=0.18), sides=20)
+    # The cheek and brow roots are joined by layered temporal scales.
+    face.oval((side * .159, -.120, 1.447), (.064, .049, .045), skin,
+              rows=10, sides=15, tilt=side*.67)
+    for k in range(4):
+        face.oval((side * (.148 + k*.014), -.166 + k*.019, 1.464 + k*.01),
+                  (.038, .024, .025), lambda p: pigment(p, amount=.22),
+                  rows=6, sides=10, tilt=side*.45)
+    # Lower eyelid and a hooked temple ridge frame the inset eyes.
+    for row in range(2):
+        edge = [(side*x, y+.008*row, z-.011*row) for x,y,z in [
+            (.048,-.221,1.412), (.072,-.217,1.392), (.114,-.214,1.387),
+            (.155,-.19,1.408), (.18,-.158,1.45), (.214,-.107,1.484)]]
+        face.tube(edge, [(.003,.005),(.008,.010),(.01,.011),(.011,.009),(.009,.012),(.002,.003)],
+                  lambda p: pigment(p, amount=.20 if row == 0 else .02), sides=9)
     for i in range(10):
         t = i / 9
         x = 0.05 + t * 0.147
-        face.oval((side * x, -0.214 + 0.093 * t ** 2, 1.464 + 0.059 * t),
-                  (0.015, 0.016, 0.010), lambda p: pigment(p, amount=0.49),
+        face.oval((side * x, -0.234 + 0.103 * t ** 2, 1.461 + 0.064 * t),
+                  (0.014, 0.019, 0.010), lambda p: pigment(p, amount=0.36),
                   rows=6, sides=9, tilt=side * 0.56)
     for row in range(4):
         for i in range(11):
@@ -212,18 +237,20 @@ for side in (-1, 1):
                       lambda p: pigment(p, amount=0.28), rows=5, sides=8, tilt=side * 0.6)
 face.oval((0, -0.205, 1.375), (0.052, 0.049, 0.035), dark, rows=13, sides=22, relief=0.12)
 for side in (-1, 1):
-    face.oval((side * 0.024, -0.242, 1.365), (0.016, 0.008, 0.007),
+    face.oval((side * 0.024, -0.252, 1.367), (0.016, 0.006, 0.007),
               lambda p: (0.022, 0.009, 0.008), 3, 8, 14, side * 0.22)
 for i in range(9):
     y = -0.094 + i * 0.026
-    z = 1.523 + math.sin(i * math.pi / 8) * 0.032
+    z = 1.493 + math.sin(i * math.pi / 8) * 0.022
     x = math.sin(i * 2.7) * 0.007
     face.tube([(x, y, z), (x + 0.006, y + 0.004, z + 0.024),
                (x + 0.011, y + 0.015, z + 0.039 + rng.random() * 0.019)],
               [(0.014, 0.013), (0.010, 0.008), (0.001, 0.001)], horn, 2, 12)
+# Thick gingiva behind the interlocking needle teeth.
+face.oval((0, -.178, 1.287), (.139, .058, .036), lambda p: (.031, .004, .003), 3, 12, 24)
 jaw = Part(joint("Jaw", (0, -0.053, 1.308), head))
-jaw.oval((0, -0.100, 1.263), (0.151, 0.104, 0.077), skin, rows=18, sides=32)
-jaw.oval((0, -0.159, 1.286), (0.159, 0.062, 0.043),
+jaw.oval((0, -0.100, 1.263), (0.145, 0.110, 0.074), skin, rows=18, sides=32)
+jaw.oval((0, -0.159, 1.286), (0.132, 0.058, 0.033),
          lambda p: pigment(p, (0.032, 0.008, 0.008), (0.117, 0.040, 0.031), 0.30), 3, 15, 25)
 for side in (-1, 1):
     lip = [(side * x, y, z) for x, y, z in
@@ -240,21 +267,27 @@ for row, part in [(0, face), (1, jaw)]:
     for i in range(17):
         x = (i - 8) * (0.0171 if row == 0 else 0.016)
         t = abs(x) / 0.14
-        y = -0.244 + 0.066 * t ** 1.9
+        y = -0.251 + 0.061 * t ** 1.9
         z = (1.308 if row == 0 else 1.277) + 0.026 * t ** 2
-        tof = (0.023 + rng.random() * 0.016 + (0.010 if i in (3, 13) else 0.0)) * (1 if row else -1)
+        tof = (0.022 + rng.random() * 0.014 + (0.010 if i in (3, 13) else 0.0)) * (1 if row else -1)
         part.tube([(x, y + row * 0.005, z), (x * 0.988, y - 0.003, z + tof * 0.43),
                    (x * 0.96, y + 0.002, z + tof * 0.91), (x * 0.94, y + 0.004, z + tof)],
                   [(0.0069, 0.0065), (0.0067, 0.0067), (0.0028, 0.003), (0.0004, 0.0004)],
-                  lambda p: mix((0.28, 0.156, 0.071), (0.76, 0.59, 0.36),
+                  lambda p: mix((0.46, 0.255, 0.093), (0.93, 0.77, 0.48),
                                 min(1, abs(p[2] - z) / abs(tof) + 0.09)), 2, 10)
+for k in range(-2, 3):
+    x = k * .034
+    length = .110 - abs(k) * .024
+    jaw.tube([(x, -.207, 1.259), (x*.96, -.218, 1.224), (x*.84, -.186, 1.241-length*.78),
+              (x*.77, -.170, 1.241-length)],
+             [(.014,.012),(.020,.021),(.012,.012),(.001,.002)], skin, sides=12)
 face.finish()
 jaw.finish()
 
 for side, suffix in [(-1, "L"), (1, "R")]:
     eye_center = (side * 0.109, -0.208, 1.427)
     eye = Part(joint("Eye" + suffix, eye_center, head))
-    eye.oval(eye_center, (0.053, 0.030, 0.030), lambda p: (0.42, 0.24, 0.11),
+    eye.oval(eye_center, (0.053, 0.030, 0.030), lambda p: (0.24, 0.090, 0.029),
              3, rows=16, sides=24, tilt=side * 0.43)
     rings = []
     for i in range(13):
@@ -278,11 +311,13 @@ for side, suffix in [(-1, "L"), (1, "R")]:
         r = math.hypot(x, z)
         slit = 0.10 + 0.085 * math.sqrt(max(0.0, 1.0 - z * z))
         if abs(dx / 0.037 + 0.095) < slit and r < 0.88:
-            return (0.015, 0.006, 0.004)
+            return (0.003, 0.001, 0.001)
         noise = 0.12 * math.sin(a * 37 + r * 12) + 0.09 * math.cos(51 * a - r * 8)
-        return mix((0.75, 0.31, 0.043), (0.30, 0.029, 0.015),
+        return mix((0.93, 0.116, 0.019), (0.22, 0.013, 0.008),
                    min(1.0, max(0.0, r ** 3 + noise)))
     eye.grid(rings, iris, 4, closed=True, reverse=True)
+    eye.oval((eye_center[0]-.012, -.241, 1.437), (.004, .002, .004),
+             lambda p: (.93,.81,.66), 3, rows=5, sides=8)
     eye.finish()
 
     hinge = (side * 0.176, -0.016, 1.423)
@@ -291,7 +326,7 @@ for side, suffix in [(-1, "L"), (1, "R")]:
     border = [(0.010, -0.074), (0.076, -0.146), (0.132, -0.144), (0.171, -0.114),
               (0.205, -0.109), (0.235, -0.075), (0.281, -0.055), (0.314, -0.010),
               (0.355, 0.017), (0.373, 0.060), (0.414, 0.103), (0.436, 0.159),
-              (0.459, 0.215), (0.414, 0.217), (0.370, 0.206), (0.311, 0.178),
+              (0.477, 0.207), (0.414, 0.207), (0.370, 0.206), (0.311, 0.178),
               (0.241, 0.151), (0.177, 0.097), (0.099, 0.061), (0.043, 0.043)]
     if side < 0:
         border[9] = (0.351, 0.048)
@@ -307,14 +342,14 @@ for side, suffix in [(-1, "L"), (1, "R")]:
                 z = (center[1] + (dz - center[1]) * t) * (0.91 if side < 0 else 1.0)
                 rim = 0.023 * t ** 2
                 groove = (0.012 * math.sin(j * 1.55) + 0.005 * math.sin(j * 3.2)) * math.sin(t * math.pi)
-                y = 0.018 - x * 0.23 + rim + groove
+                y = 0.018 + x * 0.19 + rim + groove
                 depth = (0.013 if back else -0.010) * (1 - t * t)
                 ring.append((hinge[0] + side * x, hinge[1] + y + depth, hinge[2] + z))
             rows.append(ring)
         ear.grid(rows, lambda p: pigment(p, HIDE if back else MEMBRANE, BONE,
                  0.15 if back else 0.26 + 0.21 * math.sin(p[2] * 43 + p[0] * 15)),
                  0 if back else 1, closed=True, reverse=(side > 0) != back)
-    rim = [(hinge[0] + side * x, hinge[1] + 0.041 - x * 0.23,
+    rim = [(hinge[0] + side * x, hinge[1] + 0.041 + x * 0.19,
             hinge[2] + z * (0.91 if side < 0 else 1)) for x, z in border]
     ear.tube(rim + [rim[0], rim[1]],
              [(0.007 + 0.005 * math.sin(math.pi * i / 21), 0.010) for i in range(22)],
@@ -327,13 +362,20 @@ for side, suffix in [(-1, "L"), (1, "R")]:
         ear.tube(points, [(0.007, 0.009), (0.008, 0.008), (0.006, 0.006),
                           (0.005, 0.005), (0.003, 0.003), (0.0008, 0.0008)],
                  lambda p: pigment(p, (0.252, 0.105, 0.077), MEMBRANE, 0.54), 1, 8)
+    ear.oval((hinge[0] + side*.024, hinge[1] + .015, hinge[2] - .020),
+             (.062,.051,.075), dark, rows=10, sides=12)
+    # Heavy, striped upper cartilage with a thin scalloped trailing edge.
+    crest = [Vector(p) + Vector((0,-.007,0)) for p in rim[12:]]
+    ear.tube(crest, [(.002,.004),(.014,.014),(.023,.019),(.027,.023),
+                    (.035,.026),(.036,.029),(.044,.037),(.022,.018)],
+             lambda p: pigment(p, amount=.19+.35*math.sin(52*p[0]+12*p[2])), sides=15)
     ear.finish()
 
 for side, suffix in [(-1, "L"), (1, "R")]:
     s = side
-    shoulder = Vector((s * 0.209, -0.013, 1.115))
+    shoulder = Vector((s * 0.219, -0.013, 1.115))
     elbow = Vector((s * 0.374, 0.041, 0.874))
-    wrist = Vector((s * 0.445, -0.068, 0.651))
+    wrist = Vector((s * 0.464, -0.095, 0.633))
     arm = joint("Arm" + suffix, shoulder, chest)
     upper = Part(arm)
     upper.tube([shoulder + Vector((-s * 0.062, 0, 0.025)), shoulder, shoulder.lerp(elbow, 0.26),
@@ -348,8 +390,8 @@ for side, suffix in [(-1, "L"), (1, "R")]:
         for j in range(4):
             a = -1.55 + j * 0.69 + (i % 2) * 0.21
             offset = Vector((s * (0.081 - i * 0.004) * math.cos(a), 0.071 * math.sin(a), 0))
-            upper.oval(center + offset, (0.029, 0.023, 0.013),
-                       lambda p: pigment(p, amount=0.51), rows=7, sides=12, tilt=s * 0.53)
+            upper.oval(center + offset, (0.043, 0.035, 0.018),
+                       lambda p: pigment(p, amount=.16+.11*i), rows=6, sides=10, tilt=-s * 0.32)
     upper.finish()
     forearm = joint("Forearm" + suffix, elbow, arm)
     lower = Part(forearm)
@@ -366,11 +408,11 @@ for side, suffix in [(-1, "L"), (1, "R")]:
     lower.finish()
     palm = wrist + Vector((s * 0.027, -0.021, -0.041))
     hand = Part(joint("Hand" + suffix, wrist, forearm))
-    hand.oval(palm, (0.052, 0.042, 0.061), skin, rows=16, sides=22, tilt=s * 0.25)
+    hand.oval(palm, (0.063, 0.049, 0.067), skin, rows=16, sides=22, tilt=s * 0.25)
     for i in range(4):
         t = i - 1.5
-        start = palm + Vector((s * (0.019 + t * 0.023), -0.021, -0.029 + t * 0.004))
-        end = start + Vector((s * (0.019 + t * 0.024), -0.057, -0.106 + abs(t) * 0.020))
+        start = palm + Vector((s * (0.019 + t * 0.028), -0.021, -0.029 + t * 0.004))
+        end = start + Vector((s * (0.019 + t * 0.032), -0.057, -0.127 + abs(t) * 0.019))
         knuckle = start.lerp(end, 0.51) + Vector((s * 0.008, 0.008, 0.0))
         last = end + Vector((-s * 0.009, -0.019, -0.011))
         hand.tube([start, start.lerp(knuckle, 0.42), knuckle, knuckle.lerp(end, 0.57), end, last],
@@ -378,9 +420,9 @@ for side, suffix in [(-1, "L"), (1, "R")]:
                    (0.013, 0.011), (0.009, 0.008)],
                   lambda p: pigment(p, amount=0.50 + 0.46 * math.sin(p[2] * 115)), sides=14)
         hand.tube([end, last, last + Vector((-s * 0.007, -0.015, -0.011)),
-                   last + Vector((-s * 0.016, -0.029, -0.009))],
+                   last + Vector((-s * 0.019, -0.033, -0.031))],
                   [(0.012, 0.011), (0.011, 0.009), (0.007, 0.005), (0.0005, 0.0005)],
-                  lambda p: pigment(p, CLAW, BONE, 0.11), 2, 12)
+                  lambda p: pigment(p, CLAW, BONE, 0.018), 2, 12)
     thumb = palm + Vector((-s * 0.028, -0.012, 0.018))
     hand.tube([thumb, thumb + Vector((-s * 0.037, -0.010, -0.028)),
                thumb + Vector((-s * 0.045, -0.039, -0.053)),
@@ -407,8 +449,8 @@ for side, suffix in [(-1, "L"), (1, "R")]:
         for j in range(3):
             x = (j - 1) * (0.044 - i * 0.002)
             thigh.oval(center + Vector((x, -0.086 + i * 0.004 + abs(x) * 0.46, 0.0)),
-                       (0.025, 0.016, 0.016), lambda p: pigment(p, amount=0.6),
-                       rows=7, sides=12, tilt=s * -0.15)
+                       (0.032, 0.019, 0.019), lambda p: pigment(p, amount=0.30),
+                       rows=6, sides=9, tilt=s * -0.15)
     thigh.finish()
     shin = joint("Shin" + suffix, knee, leg)
     calf = Part(shin)
@@ -431,6 +473,27 @@ for side, suffix in [(-1, "L"), (1, "R")]:
         paw.tube([toe, toe + Vector((0, -0.018, 0.001)), toe + Vector((0, -0.039, -0.012))],
                  [(0.014, 0.015), (0.011, 0.009), (0.0005, 0.0005)], horn, 2, 12)
     paw.finish()
+
+# Refit the complete hierarchy including the pivots so articulation and
+# inverse kinematics see the same proportions as the surface mesh.
+def sculpt(point):
+    x, y, z = point
+    weight = min(1., max(0., (z - 1.14) / .13))
+    width = 1.04 + .13 * weight
+    if z > 1.25 and abs(x) > .25:
+        x = math.copysign(.25 + (abs(x) - .25) * .89, x)
+    depth = 1.04 + .09 * weight
+    height = z - .085 * min(1., max(0., (z-.09)/.57))
+    return Vector((x * width, y * depth, height))
+
+for obj in list(bpy.context.scene.objects):
+    if obj.type == 'MESH':
+        origin = Vector(obj.parent["anchor"])
+        for v in obj.data.vertices:
+            v.co = sculpt(origin + v.co) - sculpt(origin)
+    elif obj.type == 'EMPTY':
+        parent = Vector(obj.parent["anchor"]) if obj.parent else Vector()
+        obj.location = sculpt(obj["anchor"]) - sculpt(parent)
 
 OUT.mkdir(parents=True, exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=str(OUT / "station_gremlin.glb"), export_format="GLB",

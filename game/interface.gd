@@ -39,6 +39,11 @@ var touch_buttons: Array[Button] = []
 var drive_button: Button
 var photo_view: TextureRect
 var photo_status: Label
+var result: Label
+var score: Label
+var pulse: ColorRect
+var health_meter: ProgressBar
+var damage_tween: Tween
 
 
 func _ready() -> void:
@@ -122,8 +127,10 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			spacer(18)
 			if screen == "lobby":
 				button(column, "BASIC SURVIVAL 100", "launch", true)
-				column.add_child(label("Relay Station 07  /  Solo", 22, MUTED))
-				spacer(44)
+				column.add_child(label("Center a gremlin and shoot to take it down.", 22, INK))
+				column.add_child(label("Survive 100 kills. Change cards every 30 shots.", 20, MUTED))
+				column.add_child(label("Rapid flashes in Auto. Adjust in Settings.", 19, AMBER))
+				spacer(12)
 				button(column, "CHANGE PLATFORM", "platform")
 			else:
 				column.add_child(label("BASIC SURVIVAL 100", 29, INK, BOLD))
@@ -150,6 +157,15 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			options("FPS counter", "fps", ["Off", "On"], prefs.fps)
 			spacer(6)
 			button(column, "BACK", "back")
+		"victory", "defeat":
+			kicker("BASIC SURVIVAL 100")
+			title("YOU SURVIVED" if screen == "victory" else "SIGNAL LOST")
+			result = label("", 23, INK, BOLD)
+			column.add_child(result)
+			spacer(26)
+			button(column, "PLAY AGAIN", "retry", true)
+			button(column, "PHOTOGRAPHS", "gallery")
+			button(column, "MAIN MENU", "main")
 		"pause":
 			kicker("BASIC SURVIVAL 100")
 			title("PAUSED")
@@ -165,7 +181,7 @@ func show_menu(screen: String, platform: String, prefs: Dictionary, native_mobil
 			spacer(17)
 			button(column, "PREVIOUS", "previous_photo")
 			button(column, "NEXT", "next_photo")
-			button(column, "BACK", "pause")
+			button(column, "BACK", "close_gallery")
 			photo_view = TextureRect.new()
 			photo_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			photo_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -193,9 +209,23 @@ func build_hud() -> void:
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var location := label("RELAY STATION 07", 20, INK, BOLD)
-	place(hud, location, Vector2(0, 0), Vector2(37, 27), Vector2(200, 30))
-	place(hud, label("BASIC SURVIVAL 100", 16, MUTED), Vector2(0, 0), Vector2(37, 52), Vector2(200, 25))
+	pulse = screen_rect(Color.WHITE)
+	var impact := ShaderMaterial.new()
+	impact.shader = preload("res://game/impact.gdshader")
+	pulse.material = impact
+	hud.add_child(pulse)
+	score = label("", 24, INK, BOLD)
+	score.add_theme_constant_override("outline_size", 4)
+	place(hud, score, Vector2.ZERO, Vector2(37, 24), Vector2(245, 33))
+	health_meter = ProgressBar.new()
+	health_meter.show_percentage = false
+	health_meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color("#11191ac0")
+	health_meter.add_theme_stylebox_override("background", track)
+	health_meter.add_theme_stylebox_override("fill", StyleBoxFlat.new())
+	place(hud, health_meter, Vector2.ZERO, Vector2(37, 61), Vector2(182, 7))
+	reset_survival()
 	compass = label("N   ·   000°", 20, INK, BOLD)
 	compass.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(hud, compass, Vector2(0.5, 0), Vector2(-105, 26), Vector2(210, 28))
@@ -282,6 +312,35 @@ func update_gameplay(heading: float, equipment: Node3D, diagnostic: bool) -> voi
 	focus_status.add_theme_color_override("font_color", Color("#99e7c2") if equipment.focus_locked else MUTED)
 	if diagnostic:
 		fps.text = "%d FPS" % Engine.get_frames_per_second()
+
+
+func reset_survival() -> void:
+	if damage_tween:
+		damage_tween.kill()
+	pulse.modulate.a = 0.0
+	health_meter.value = 0
+	update_survival(100, 0)
+
+
+func update_survival(health: int, kills: int) -> void:
+	if int(health_meter.value) != health:
+		health_meter.value = health
+		var fill := health_meter.get_theme_stylebox("fill") as StyleBoxFlat
+		fill.bg_color = Color("#ee644c") if health <= 35 else AMBER
+	score.text = "%03d / 100    ·    %d HP" % [kills, health]
+
+
+func show_hit(side: float) -> void:
+	if damage_tween:
+		damage_tween.kill()
+	pulse.material.set_shader_parameter("side", side)
+	pulse.modulate.a = 1.0
+	damage_tween = create_tween()
+	damage_tween.tween_property(pulse, "modulate:a", 0.0, 0.52).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+func confirm_kill() -> void:
+	reticle.confirm()
 
 
 func show_photo(image: Image, index: int, total: int) -> void:

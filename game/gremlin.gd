@@ -1,7 +1,13 @@
-extends Node3D
+extends CharacterBody3D
+
+signal strike(damage: int)
+
+enum State { HUNT, COIL, STRIKE, RECOVER, FALL }
+const FALL_TIME := 0.64
 
 const CREATURE_MODEL = preload("res://art/creatures/station_gremlin.glb")
 const SURFACE = preload("res://game/gremlin_surface.gdshader")
+const BOUNCE = preload("res://art/station_bounce.png")
 const RELIEF = preload("res://art/creatures/hide_relief.webp")
 const CALLS := [
 	preload("res://art/creatures/rasping_laugh.ogg"),
@@ -14,6 +20,8 @@ const CLAW_STEPS := [
 	preload("res://art/audio/concrete_04.ogg"),
 	preload("res://art/audio/concrete_05.ogg")
 ]
+
+static var skins := {}
 
 class Leg:
 	var thigh: Node3D
@@ -41,12 +49,28 @@ class Leg:
 		plant_yaw = yaw
 
 
-var route: PackedVector3Array
 var observer: Node3D
-var route_index := 1
+var station: Node3D
+var pack: Array
 var random := RandomNumberGenerator.new()
-var velocity := Vector3.ZERO
-var hold := 3.2
+var focus: Marker3D
+var state := State.HUNT
+var age := 0.0
+var death_time := 0.0
+var fall_origin := Vector3.ZERO
+var path_delay := 0.0
+var waypoint := Vector3.ZERO
+var run_speed := 1.0
+var leap := false
+var attack_axis := Vector3.ZERO
+var attacking_side := 1.0
+var dealt := false
+var windup := 0.0
+var extension := 0.0
+var air := 0.0
+var rage := 0.0
+var pose_delay := 0.0
+var jump_origin := Vector3.ZERO
 var call_delay := 1.3
 var blink_delay := 2.0
 var blink := 0.0
@@ -75,26 +99,36 @@ var legs: Array[Leg] = []
 var pelvis_home: Vector3
 
 
-func configure(points: PackedVector3Array, variation: int, size: float, first_call: float) -> void:
-	route = points
+func configure(point: Vector3, variation: int, size: float, pressure: float) -> void:
 	random.seed = variation
 	strand = random.randf_range(0.0, TAU)
-	position = route[0]
-	rotation.y = -0.10 if position.x < 0.0 else 0.25
+	position = point
+	var target := observer.global_position - point
+	rotation.y = atan2(target.x, target.z)
 	scale = Vector3.ONE * size
-	call_delay = first_call
-	hold = first_call + 1.8
+	call_delay = random.randf_range(0.35, 1.3)
+	run_speed = random.randf_range(1.32, 1.65) + pressure * 0.83
+	rage = pressure
+	attacking_side = -1.0 if random.randf() < 0.5 else 1.0
 
 
 func _ready() -> void:
-	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	collision_layer = 0
+	collision_mask = 1
+	var hull := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.42
+	hull.shape = sphere
+	hull.position.y = 0.56
+	add_child(hull)
 	model = CREATURE_MODEL.instantiate() as Node3D
 	add_child(model)
-	apply_materials()
 	pelvis = model.find_child("Pelvis", true, false)
 	chest = pelvis.get_node("Chest")
 	head = chest.get_node("Head")
 	jaw = head.get_node("Jaw")
+	apply_materials()
 	pelvis_home = pelvis.position
 	for side in [-1.0, 1.0]:
 		var suffix := "L" if side < 0.0 else "R"
@@ -108,7 +142,7 @@ func _ready() -> void:
 		var thigh: Node3D = pelvis.get_node("Leg" + suffix)
 		var shin: Node3D = thigh.get_node("Shin" + suffix)
 		legs.append(Leg.new(thigh, shin, shin.get_node("Foot" + suffix), side, rotation.y))
-	var focus := Marker3D.new()
+	focus = Marker3D.new()
 	focus.position = Vector3(0.0, 0.16, 0.12)
 	head.add_child(focus)
 	focus.add_to_group("photo_focus_targets")
@@ -127,21 +161,26 @@ func _ready() -> void:
 
 
 func apply_materials() -> void:
-	var materials := {}
 	var names := ["Gremlin Hide", "Gremlin Ear", "Gremlin Iris"]
 	for index in range(names.size()):
+		if skins.has(names[index]):
+			continue
 		var material := ShaderMaterial.new()
 		material.shader = SURFACE
+		material.set_shader_parameter("bounce_atlas", BOUNCE)
 		material.set_shader_parameter("relief", RELIEF)
 		material.set_shader_parameter("surface_kind", index)
-		materials[names[index]] = material
+		skins[names[index]] = material
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		var visual := node as MeshInstance3D
-		visual.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		visual.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		visual.lod_bias = 0.68
+		if visual.get_parent() == head or visual.get_parent() == jaw:
+			visual.lod_bias = 1.18
 		for surface in range(visual.mesh.get_surface_count()):
 			var original := visual.mesh.surface_get_material(surface)
-			if materials.has(original.resource_name):
-				visual.set_surface_override_material(surface, materials[original.resource_name])
+			if skins.has(original.resource_name):
+				visual.set_surface_override_material(surface, skins[original.resource_name])
 
 
 func _exit_tree() -> void:
@@ -150,7 +189,7 @@ func _exit_tree() -> void:
 
 
 func set_active(enabled: bool) -> void:
-	set_process(enabled)
+	set_physics_process(enabled)
 	voice.stream_paused = not enabled
 	claws.stream_paused = not enabled
 
@@ -161,52 +200,124 @@ func set_volume(level: float) -> void:
 	claws.volume_db = gain - 19.0
 
 
-func _process(delta: float) -> void:
-	delta = minf(delta, 0.075)
+func _physics_process(delta: float) -> void:
 	elapsed += delta
-	var toward := observer.global_position - global_position if is_instance_valid(observer) else Vector3.FORWARD * 30.0
+	age += delta
+	if state == State.FALL:
+		death_time += delta
+		var fall := smoothstep(0.0, 0.43, death_time)
+		pelvis.rotation.x = -1.48 * fall
+		pelvis.position = fall_origin.lerp(Vector3(0.0, 0.165, -0.18), fall)
+		chest.rotation.y = attacking_side * fall * 0.34
+		jaw.rotation.x = 0.31 * (1.0 - fall)
+		model.scale = Vector3.ONE * maxf(0.001, 1.0 - smoothstep(0.4, FALL_TIME, death_time))
+		return
+	var toward := observer.global_position - global_position
 	toward.y = 0.0
 	var distance := toward.length()
-	hold -= delta
-	update_route(toward, distance, delta)
+	update_hunt(toward, distance, delta)
 	update_voice(distance, delta)
-	update_body(toward, distance, delta)
-	update_feet(delta)
+	# Keep movement and strike timing at physics rate. Distant skeletons
+	# only need a new pose every third tick.
+	pose_delay += delta
+	if distance > 9.0 and pose_delay < 0.049:
+		return
+	update_body(toward, distance, pose_delay)
+	update_feet(pose_delay)
+	pose_delay = 0.0
 
 
-func update_route(toward: Vector3, distance: float, delta: float) -> void:
-	var destination := route[route_index]
-	var travel := destination - position
+func collapse() -> void:
+	state = State.FALL
+	fall_origin = pelvis.position
+	focus.remove_from_group("photo_focus_targets")
+	voice.stop()
+	claws.stop()
+	velocity = Vector3.ZERO
+
+
+func update_hunt(toward: Vector3, distance: float, delta: float) -> void:
+	var axis := toward.normalized()
 	var intent := Vector3.ZERO
-	if hold <= 0.0:
-		if travel.length_squared() < 0.10:
-			route_index = (route_index + 1) % route.size()
-			hold = random.randf_range(0.85, 2.8)
-		else:
-			intent = travel.normalized() * (0.80 + 0.16 * sin(elapsed * 2.12 + strand))
-	# When crowded, yield laterally out of the player's path within the clear patrol area.
-	if distance < 1.3 and distance > 0.03:
-		var away := toward / distance
-		var retreat := position - away * 0.52
-		var bound := Rect2(-2.15, -10.92, 4.30, 12.72)
-		if position.z < -10.92:
-			bound = Rect2(-3.85, -18.57, 7.70, 7.67)
-		if bound.has_point(Vector2(retreat.x, retreat.z)):
-			intent = -away * 1.13
-		else:
-			intent = Vector3.ZERO
-	velocity = velocity.move_toward(intent, delta * 3.6)
-	position += velocity * delta
-	var move_weight := smoothstep(0.1, 0.68, velocity.length())
-	walking = lerpf(walking, move_weight, 1.0 - exp(-8.0 * delta))
-	var heading := velocity if velocity.length() > 0.27 else toward
-	if heading.length_squared() > 0.006 and (distance < 13.0 or walking > 0.1):
-		var desired := atan2(heading.x, heading.z)
-		rotation.y += clampf(angle_difference(rotation.y, desired), -delta * 2.65, delta * 2.65)
+	var heading := axis
+	var acceleration := 10.0
+	match state:
+		State.HUNT:
+			path_delay -= delta
+			if path_delay <= 0.0:
+				waypoint = station.paths.waypoint(position, observer.global_position)
+				path_delay = random.randf_range(0.12, 0.24)
+			var travel := waypoint - position
+			if travel.length_squared() < 0.055:
+				path_delay = 0.0
+			heading = travel.normalized() if distance > 1.35 else axis
+			var weave := sin(elapsed * 3.3 + strand) * smoothstep(1.7, 4.0, distance)
+			intent = heading * run_speed + heading.cross(Vector3.UP) * weave * 0.48
+			for other in pack:
+				if other != self:
+					var offset: Vector3 = position - other.position
+					var gap := offset.length()
+					if gap < 0.82:
+						intent += offset.normalized() * (0.82 - gap) * 3.8
+			if distance < 2.35 and (distance < 1.15 or sin(strand + elapsed * 3.2) > 0.25):
+				var start := global_position + Vector3.UP * 0.5
+				var ray := PhysicsRayQueryParameters3D.create(start, start + toward, 1, [observer.get_rid()])
+				if get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+					leap = distance > 1.15
+					attack_axis = axis
+					attacking_side *= -1.0
+					state = State.COIL
+					age = 0.0
+					dealt = false
+					voice.stream = CALLS[2 if leap else 3]
+					voice.pitch_scale = 1.13
+					if DisplayServer.get_name() != "headless":
+						voice.play()
+		State.COIL:
+			var preparation := (0.49 if leap else 0.36) - rage * 0.085
+			windup = smoothstep(0.0, preparation, age)
+			heading = attack_axis
+			if age >= preparation:
+				state = State.STRIKE
+				age = 0.0
+				jump_origin = position
+		State.STRIKE:
+			var phase := minf(1.0, age / (0.39 if leap else 0.255))
+			heading = attack_axis
+			windup = 1.0 - smoothstep(0.0, 0.49, phase)
+			extension = smoothstep(0.0, 0.46, phase) * (1.0 - 0.42 * smoothstep(0.64, 1.0, phase))
+			air = 4.0 * phase * (1.0 - phase) if leap else 0.0
+			acceleration = 90.0
+			var speed := 5.2 if leap else 1.65
+			if (position - jump_origin).dot(attack_axis) < (1.74 if leap else 0.29):
+				intent = attack_axis * speed
+			if not dealt and phase >= 0.39 and phase < 0.86 and distance < 1.12 and axis.dot(attack_axis) > 0.48:
+				dealt = true
+				strike.emit(22 if leap else 16)
+			if phase >= 1.0:
+				state = State.RECOVER
+				age = 0.0
+		State.RECOVER:
+			extension = move_toward(extension, 0.0, delta * 2.45)
+			intent = -attack_axis * 0.72 if age < 0.29 else Vector3.ZERO
+			if age >= 0.78 - rage * 0.21:
+				state = State.HUNT
+				path_delay = 0.0
+				age = 0.0
+	velocity = velocity.move_toward(intent, acceleration * delta)
+	move_and_slide()
+	# Leaps are posed above a grounded hull. A jumping player touching
+	# the hull should never drag it up or push it under the level.
+	position.y = 0.0
+	velocity.y = 0.0
+	var speed := get_position_delta().length() / delta
+	walking = lerpf(walking, smoothstep(0.1, 1.15, speed), 1.0 - exp(-12.0 * delta))
+	if heading.length_squared() > 0.001:
+		rotation.y = rotate_toward(rotation.y, atan2(heading.x, heading.z), delta * 7.4)
 
 
 func update_voice(distance: float, delta: float) -> void:
-	if distance > 16.0:
+	if distance > 16.0 or state != State.HUNT:
 		return
 	call_delay -= delta
 	if call_delay > 0.0 or voice.playing:
@@ -227,11 +338,12 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 	var inhale := sin(elapsed * 3.6 + strand)
 	var vocal := 0.0
 	if voice.playing:
-		var age := voice.get_playback_position()
-		vocal = pow(maxf(0.0, sin((age + 0.014) * (29.0 if voice.stream in [CALLS[0], CALLS[1]] else 11.0))), 0.72)
-	gait += delta * velocity.length() * 12.8
+		var voice_age := voice.get_playback_position()
+		vocal = pow(maxf(0.0, sin((voice_age + 0.014) * (29.0 if voice.stream in [CALLS[0], CALLS[1]] else 11.0))), 0.72)
+	gait += delta * velocity.length() * 10.8
 	pelvis.position = pelvis_home
 	pelvis.position.y += cos(gait * 2.0) * 0.017 * walking - 0.032 + inhale * 0.003
+	pelvis.position.y += -0.089 * windup + 0.50 * air - 0.055 * walking
 	pelvis.position.x += sin(gait) * walking * 0.022
 	pelvis.rotation.z = sin(gait) * walking * 0.038
 	chest.rotation = Vector3(0.09 + 0.065 * walking + 0.026 * inhale - vocal * 0.032,
@@ -239,7 +351,10 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 	head.rotation = Vector3(-0.09 - 0.09 * curiosity + 0.065 * vocal + cos(gait * 2.0) * walking * 0.038,
 		watch_yaw * (curiosity * 0.87 + 0.16) + twitches * 0.098,
 		sin(elapsed * 1.9 + strand) * 0.07 + curiosity * 0.13 + twitches * 0.09)
-	jaw.rotation.x = 0.045 + 0.017 * inhale + vocal * 0.22
+	var twist := attacking_side * (windup * 0.40 - extension * 0.55)
+	chest.rotation += Vector3(0.16 + 0.22 * windup + 0.12 * extension, twist, -twist * 0.32)
+	head.rotation += Vector3(-0.24 - windup * 0.26 - extension * 0.23, -twist * 0.72, twist * 0.26)
+	jaw.rotation.x = 0.068 + 0.017 * inhale + vocal * 0.22 + windup * 0.20 + extension * 0.40
 	blink_delay -= delta
 	if blink_delay <= 0.0:
 		blink = 0.16
@@ -253,11 +368,23 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 		arms[i].rotation = Vector3(sin(gait + i * PI) * walking * 0.34 + 0.07 * vocal,
 			side * (0.055 + walking * 0.10), -side * (0.054 + 0.035 * inhale))
 		forearms[i].rotation.x = -0.085 - 0.12 * walking - sin(gait + i * PI) * walking * 0.13
-		hands[i].rotation.x = sin(gait + i * PI + 0.4) * walking * 0.13 - twitches * 0.095
+		var reach := 1.0 if leap or side == attacking_side else 0.16
+		arms[i].rotation += Vector3(0.39 * windup - 1.96 * extension, -side * extension * 0.56, side * windup * 0.68) * reach
+		forearms[i].rotation.x -= (0.84 * windup + 0.25 * extension) * reach
+		hands[i].rotation = Vector3(sin(gait + i * PI + 0.4) * walking * 0.13 - twitches * 0.095,
+			side * reach * extension * 0.58, side * windup * 0.28)
+		ears[i].rotation.y += side * (0.46 * windup - 0.32 * extension)
 
 
 func update_feet(delta: float) -> void:
-	var stride := Vector3(velocity.x, 0.0, velocity.z) * 0.12
+	var stride := velocity.limit_length(2.4) * 0.085
+	if state == State.STRIKE and leap:
+		for leg in legs:
+			leg.progress = 1.0
+			leg.plant = to_global(leg.home + Vector3(0, air * 0.65, -air * (0.26 + leg.side * 0.12)))
+			leg.plant_yaw = rotation.y
+			plant_leg(leg)
+		return
 	var step_ongoing := false
 	for leg in legs:
 		if leg.progress < 1.0:
@@ -267,7 +394,7 @@ func update_feet(delta: float) -> void:
 			leg.plant.y += sin(PI * leg.progress) * step_height
 			leg.plant_yaw = lerp_angle(leg.previous_yaw, leg.target_yaw, blend)
 			step_ongoing = true
-			if leg.progress >= 1.0 and walking > 0.2 and DisplayServer.get_name() != "headless":
+			if leg.progress >= 1.0 and position.distance_squared_to(observer.position) < 49.0 and walking > 0.2 and DisplayServer.get_name() != "headless":
 				claws.global_position = leg.plant
 				claws.stream = CLAW_STEPS[random.randi_range(0, CLAW_STEPS.size() - 1)]
 				claws.pitch_scale = 1.2 + walking * 0.13
@@ -280,14 +407,14 @@ func update_feet(delta: float) -> void:
 		if other.plant.distance_to(other_target) > leg.plant.distance_to(target) + 0.099:
 			leg = other
 			target = other_target
-		if leg.plant.distance_to(target) > lerpf(0.10, 0.18, walking):
+		if leg.plant.distance_to(target) > lerpf(0.076, 0.118, walking):
 			leg.previous = leg.plant
 			leg.destination = target
 			leg.previous_yaw = leg.plant_yaw
 			leg.target_yaw = rotation.y - leg.side * 0.115
 			leg.progress = 0.0
 			step_turn = 1 - legs.find(leg)
-			step_duration = lerpf(0.36, 0.26, walking)
+			step_duration = clampf(0.245 / maxf(velocity.length(), 0.7), 0.095, 0.30)
 			step_height = lerpf(0.051, 0.091, walking)
 	for leg in legs:
 		plant_leg(leg)

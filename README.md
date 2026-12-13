@@ -1,8 +1,8 @@
 # Gremlin Slayer
 
-**v0.6.0** · First-person survival horror in Relay Station 07.
+**v0.7.0** · First-person survival horror in Relay Station 07.
 
-[Play in your browser](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
+[Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
 Open the latest successful run and scroll to **Artifacts**. GitHub requires a signed-in account for artifact downloads.
 
@@ -30,22 +30,41 @@ Choose **Play → Mobile Mode or Desktop Mode → Basic Survival 100**. Deployme
 | Replace SD card | R | Reload, beside Shoot |
 | Pause | Esc | Pause |
 
-Gremlins roam the corridor and relay junction. They stop to watch, make rasping calls and laughs, and back away if crowded. They can be followed and photographed.
+**Survive 100 kills.** One gremlin starts about 14 meters down the corridor. Center its face or torso and take a photograph. Each exposure can eliminate one visible gremlin. Walls and crates block the shot. Autofocus gives a little extra latitude on a tracked target.
 
-The A-30 field camera shows live video from its lens on the rear LCD. **Semi** takes one photograph per press. In **Auto**, hold Shoot for up to ten exposures per second, with bright flashes illuminating the room at a slower cadence. Capture speed depends on how quickly the device renders and reads back the view. The LCD shows the remaining exposures, an animated write indicator, and an SD Card Full message. Reload opens the left-side slot, ejects the used card onto the floor, and seats a fresh 30-exposure card. Open **Pause → Photographs** to view saved exposures. Aim at a gremlin or the station's moving inspection carriage to see continuous autofocus acquire and track a subject.
+Listen for calls from the side passages. Gremlins crouch before committing to a leap or swipe. Sidestep as they spring, then shoot during recovery. The interval between spawns drops from 3.6 seconds toward half a second as you approach 100 kills. The HUD tracks health and kills. At zero health the run ends. **Play Again** starts a fresh run.
 
-Settings include shutter-flash intensity, sensitivity, graphics quality, volume, camera motion, and an FPS counter. On supported desktop GPUs, the Forward+ **High** preset enables signed-distance-field global illumination and screen-space reflections, and volumetric fog. All builds include the moving work light, fans, drifting dust, and wet patches. Desktop builds also offer windowed resolutions and fullscreen.
+**The A-30 field camera** holds 30 exposures per card. Semi takes one photograph per press. Hold Shoot in Auto for up to ten per second. Each shot drives a single light pulse, shutter sound, camera kick, LCD write cue and image capture. A slow renderer reduces the rate to preserve a dark frame between pulses. **Auto produces rapid flashes.** New profiles use reduced intensity. Adjust Shutter flash in Settings.
+
+Reload opens the side cover, drops the used card and seats a fresh one in 2.22 seconds. Open **Photographs** from Pause or the final result to review saved images.
+
+### Model previews
+
+Blender renders of the game models show the windup pose and card hardware. Godot adds the working LCD, markings, hands and station lighting during play.
+
+| Gremlin preparing to leap | A-30 and 512 MB SD card |
+| --- | --- |
+| ![Gremlin with raised arms](docs/creature-windup.webp) | ![A-30 with the card cover open](docs/camera.webp) |
+
+### Graphics
+
+All presets sample a baked 3D grid of reflected light. The closest fixtures receive shadow maps as you move between rooms. Balanced on Forward+ adds screen-space ambient occlusion and indirect light. High on Forward+ also enables occlusion-aware SDFGI, screen-space reflections and volumetric fog. The LCD uses a lower-cost view of the same scene. On phones and in browsers, start with Performance.
 
 ## Development
 
-Open `project.godot` in Godot **4.6.3**. Run the smoke test after importing:
+Open `project.godot` in Godot **4.6.3**. Import the project, check both input modes and simulate a full survival run.
 
 ```sh
 godot --headless --editor --import --quit
 godot --headless --script res://tests/smoke.gd
+godot --headless --fixed-fps 60 --script res://tests/survival.gd
 ```
 
 The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_camera_model.py`, `tools/make_player_hands.py`, and `tools/make_gremlin.py` regenerate them in Blender. `tools/make_gremlin_surfaces.py` generates the skin relief and creature audio with NumPy, SciPy, Pillow, and FFmpeg.
+
+The SD face uses the supplied photograph in `art/equipment/sd_front.jpg`. The Blender generator maps it by pixel coordinates, and Godot applies it to the printed surface.
+
+After changing the station geometry or fixture layout, run `godot --headless --script res://tools/bake_station.gd` and reimport. The bake samples 96 directions per occupied probe and records one diffuse bounce from visible static surfaces. The packed light volume is in `art/station_bounce.png`. The shutter and moving work light remain dynamic.
 
 Android preview builds use a debug signing key. In-place release updates require the same app ID and signing key and an increased `version/code` in `export_presets.cfg`. The workflow accepts the optional repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_ALIAS`, and `ANDROID_KEYSTORE_PASSWORD`.
 

@@ -5,6 +5,7 @@ signal photograph(image: Image)
 signal sight_changed(aiming: bool, shift: Vector2)
 signal exposed(eye: Transform3D, lens: Transform3D, tracking: Node3D)
 
+const PROFILE = preload("res://game/flash_profile.gd")
 const PROP = preload("res://game/camera_prop.gd")
 const CAPACITY := 30
 const SEMI_RECYCLE := 0.19
@@ -64,6 +65,7 @@ func _ready() -> void:
 	sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(sensor_view)
 	sensor = Camera3D.new()
+	sensor.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	sensor.near = 0.046
 	sensor.far = 44.0
 	sensor.fov = 55.0
@@ -162,6 +164,12 @@ func start_reload() -> void:
 	notice = ""
 
 
+# Keep the same focal direction while the camera rises to eye level. The
+# world view takes over the hip offset as the centered LCD comes into view.
+func framing_pitch(fov: float) -> float:
+	return atan(PROFILE.HIP_DROP * 2.0 * tan(deg_to_rad(fov) * 0.5)) * prop.aim_blend
+
+
 func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> void:
 	aiming = aim_requested and not reloading
 	just_exposed = false
@@ -181,6 +189,8 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	update_flash()
 	if reduced_flash:
 		pulse *= 0.16
+	var span := 2.0 * tan(deg_to_rad(eye.fov) * 0.5)
+	var drop := atan(PROFILE.HIP_DROP * span) - framing_pitch(eye.fov)
 	prop.update_pose(delta, pace, look, aiming, reload_phase, automatic, remaining, pulse)
 	prop.update_display(delta, exposure_age, write_hold, exposures_taken, remaining == 0 and not reloading, reloading, automatic, focus_progress)
 	if old_phase < PROP.DROP_PHASE and reload_phase >= PROP.DROP_PHASE:
@@ -188,12 +198,13 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	# At the hip, project the sensor axis onto the player view. At eye level
 	# use the actual LCD camera, including its small near-field parallax.
 	var sway: Vector2 = prop.optical_sway
-	sight_shift = sway / (2.0 * tan(deg_to_rad(eye.fov) * 0.5))
+	sway.y += tan(drop)
+	sight_shift = sway / span
 	sensor.global_transform = eye.global_transform
 	if aiming:
 		sensor.global_position = eye.global_position.lerp(prop.lens.global_position, 0.16)
 	sensor.look_at(sensor.global_position + eye.global_basis * Vector3(sway.x, -sway.y, -1.0), eye.global_basis.y)
-	sight_changed.emit(aiming, sight_shift)
+	sight_changed.emit(aiming or reloading or prop.aim_blend > 0.16, sight_shift)
 	confirmation = maxf(0.0, confirmation - delta)
 	prop.lcd.set_shader_parameter("confirmation", confirmation / 0.18)
 	sensor.fov = lerpf(sensor.fov, 44.0 if aiming else 55.0, 1.0 - exp(-13.0 * delta))

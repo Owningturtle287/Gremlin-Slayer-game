@@ -8,26 +8,13 @@ enum Move { CLOSE, CUT, CHECK, BURST }
 const FALL_TIME := 2.56
 const FLASH_HEALTH := 300.0
 const EFFECTS = preload("res://game/flash_effects.gd")
-const ENVELOPES = preload("res://game/voice_envelopes.gd")
+const VOICES = preload("res://game/voice_envelopes.gd")
 const IGNITION = preload("res://art/creatures/ignition.ogg")
 
 const CREATURE_MODEL = preload("res://art/creatures/station_gremlin.glb")
 const SURFACE = preload("res://game/gremlin_surface.gdshader")
 const BOUNCE = preload("res://art/station_bounce.png")
 const RELIEF = preload("res://art/creatures/hide_relief.webp")
-const CALLS := [
-	preload("res://art/creatures/rasping_laugh.ogg"),
-	preload("res://art/creatures/crooked_cackle.ogg"),
-	preload("res://art/creatures/breathing.ogg"),
-	preload("res://art/creatures/blink.ogg"),
-	preload("res://art/creatures/smile.ogg"),
-	preload("res://art/creatures/behind.ogg"),
-	preload("res://art/creatures/peekaboo.ogg")
-]
-const ATTACKS := [
-	preload("res://art/creatures/throat_rattle.ogg"),
-	preload("res://art/creatures/nose_click.ogg")
-]
 const CLAW_STEPS := [
 	preload("res://art/audio/concrete_02.ogg"),
 	preload("res://art/audio/concrete_04.ogg"),
@@ -99,7 +86,10 @@ var health := FLASH_HEALTH
 var effects: EFFECTS
 var hit_reaction := 0.0
 var hit_side := 1.0
-var call_index := -1
+var last_call: AudioStream
+var last_attack: AudioStream
+var mouth_track := ""
+var vocal_pitch := 1.0
 var death_time := 0.0
 var fall_origin := Vector3.ZERO
 var fall_side := 1.0
@@ -145,6 +135,8 @@ var pelvis_home: Vector3
 func configure(point: Vector3, variation: int, size: float, pressure: float) -> void:
 	random.seed = variation
 	strand = random.randf_range(0.0, TAU)
+	# Each throat has a consistent register. Keep all variation below unity.
+	vocal_pitch = lerpf(0.926, 0.993, strand / TAU)
 	position = point
 	var target := observer.global_position - point
 	rotation.y = atan2(target.x, target.z)
@@ -453,11 +445,7 @@ func update_hunt(toward: Vector3, distance: float, delta: float) -> void:
 					dealt = false
 					intent = Vector3.ZERO
 					acceleration = 28.0
-					call_index = -1
-					voice.stream = ATTACKS[0 if leap else 1]
-					voice.pitch_scale = random.randf_range(1.04, 1.22)
-					if DisplayServer.get_name() != "headless":
-						voice.play()
+					play_voice(VOICES.LEAPS if leap else VOICES.SWIPES, true)
 		State.COIL:
 			acceleration = 28.0
 			windup = smoothstep(0.0, preparation, age)
@@ -534,18 +522,39 @@ func update_voice(distance: float, delta: float) -> void:
 		return
 	# Give speech space in a crowd. Attack cues still take priority.
 	for other in pack:
-		if other != self and other.voice.playing and other.call_index >= 0:
+		if other != self and other.voice.playing:
 			call_delay = random.randf_range(0.5, 1.6)
 			return
-	var pick := random.randi_range(0, 1) if random.randf() < 0.46 else random.randi_range(2, CALLS.size() - 1)
-	if pick == call_index:
-		pick = (pick + 1) % CALLS.size()
-	call_index = pick
-	voice.stream = CALLS[pick]
-	voice.pitch_scale = random.randf_range(0.94, 1.08)
+	play_voice(VOICES.CACKLES if random.randf() < 0.46 else VOICES.TAUNTS, false)
+	call_delay = random.randf_range(6.8, 12.7)
+
+
+func play_voice(clips: Array, attacking: bool) -> void:
+	var previous := last_attack if attacking else last_call
+	var pick := random.randi_range(0, clips.size() - 1)
+	if clips[pick] == previous:
+		pick = (pick + 1) % clips.size()
+	var clip: AudioStream = clips[pick]
+	if attacking:
+		last_attack = clip
+	else:
+		last_call = clip
+	voice.stop()
+	voice.stream = clip
+	voice.pitch_scale = vocal_pitch * random.randf_range(0.984, 1.0)
+	mouth_track = VOICES.KEYS[clip]
 	if DisplayServer.get_name() != "headless":
 		voice.play()
-	call_delay = random.randf_range(6.8, 12.7)
+
+
+func mouth_opening() -> float:
+	if not voice.playing:
+		return 0.0
+	var frame := voice.get_playback_position() * 25.0
+	var i := floori(frame)
+	if i < 0 or i + 1 >= mouth_track.length():
+		return 0.0
+	return (lerpf(mouth_track.unicode_at(i), mouth_track.unicode_at(i + 1), frame - i) - 48.0) / 9.0
 
 
 func update_body(toward: Vector3, distance: float, delta: float) -> void:
@@ -555,17 +564,7 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 	watch_yaw = lerpf(watch_yaw, glance, exp_smoothing)
 	var twitches := pow(maxf(0.0, sin(elapsed * 1.31 + strand)), 16.0)
 	var inhale := sin(elapsed * 3.6 + strand)
-	var vocal := 0.0
-	if voice.playing:
-		var voice_age := voice.get_playback_position()
-		if call_index >= 0:
-			var keys: String = ENVELOPES.KEYS[call_index]
-			var frame := voice_age * 25.0
-			var i := floori(frame)
-			if i >= 0 and i + 1 < keys.length():
-				vocal = (lerpf(keys.unicode_at(i), keys.unicode_at(i + 1), frame - i) - 48.0) / 9.0
-		else:
-			vocal = pow(maxf(0.0, sin((voice_age + 0.014) * 11.0)), 0.72)
+	var vocal := mouth_opening()
 	look_time -= delta
 	if look_time <= 0.0:
 		look_time = random.randf_range(0.32, 1.58)

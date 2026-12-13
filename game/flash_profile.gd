@@ -1,7 +1,8 @@
 extends RefCounted
 
 # All distances are in half-squares. Both displays measure size by image height.
-const HIP_HALF := 0.17
+const HIP_HALF := 0.085
+const HIP_DROP := 0.06
 const LCD_HALF := 0.27
 const PLUS := 0.080
 const STROKE := 0.008

@@ -1,6 +1,7 @@
 extends SceneTree
 
 # godot --headless --fixed-fps 60 --script res://tests/survival.gd
+const Profile = preload("res://game/flash_profile.gd")
 var game: Node
 var failures := 0
 
@@ -50,7 +51,8 @@ func run() -> void:
 	first.position = Vector3(8, 0, -15)
 	first.path_delay = 0.0
 	var aimed := eye.looking_at(first.focus.global_position)
-	session.frame_shot(aimed, aimed, null)
+	var correction := atan(Profile.HIP_DROP * 2.0 * tan(deg_to_rad(game.player.camera.fov) * 0.5))
+	session.frame_shot(aimed.rotated_local(Vector3.RIGHT, correction), aimed, null)
 	await physics_frame
 	check(session.kills == 0 and first.health == 300.0, "junction wall occludes an otherwise aligned subject")
 	# Force a route around the blind corner, then let the pack attack freely.
@@ -105,7 +107,7 @@ func run() -> void:
 		if target:
 			var dir := origin.direction_to(target.focus.global_position)
 			player.heading = atan2(-dir.x, -dir.z)
-			player.pitch = asin(dir.y)
+			player.pitch = asin(dir.y) + atan(Profile.HIP_DROP * 2.0 * tan(deg_to_rad(player.camera.fov) * 0.5))
 			game.handle_command("shutter_down")
 			game.handle_command("shutter_up")
 	print("Round: ", session.kills, " kills, ", rig.exposures_taken, " shots, ", swaps, " swaps, peak ", max_pack)

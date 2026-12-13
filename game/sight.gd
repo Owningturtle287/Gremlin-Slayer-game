@@ -11,14 +11,14 @@ func confirm() -> void:
 	queue_redraw()
 
 
-func refresh(aiming: bool, shift: Vector2) -> void:
+func refresh(hide_hip: bool, shift: Vector2) -> void:
 	var viewport := get_viewport().get_visible_rect().size
 	# Move a cached draw list with the optical axis, even when standing still.
 	global_position = viewport * 0.5 + shift * viewport.y
 	var radius := viewport.y * PROFILE.HIP_HALF
-	if scoped != aiming or not is_equal_approx(radius, extent) or marked > 0.0:
+	if scoped != hide_hip or not is_equal_approx(radius, extent) or marked > 0.0:
 		extent = radius
-		scoped = aiming
+		scoped = hide_hip
 		marked = maxf(0.0, marked - get_process_delta_time())
 		queue_redraw()
 
@@ -34,8 +34,10 @@ func _draw() -> void:
 		for axis: Vector2 in [Vector2.RIGHT, Vector2.UP]:
 			var tip := axis * extent * PROFILE.PLUS
 			draw_line(-tip, tip, color, line, true)
-		for i in PROFILE.DOTS:
-			var dot := Vector2.from_angle(TAU * i / PROFILE.DOTS) * extent * PROFILE.RING
+		# Space the dots far enough apart to survive the smaller radius at 720p.
+		var dots := clampi(floori(TAU * PROFILE.RING * extent / 3.6), 24, PROFILE.DOTS)
+		for i in dots:
+			var dot := Vector2.from_angle(TAU * i / dots) * extent * PROFILE.RING
 			draw_circle(dot, line * 0.62, color, true, -1.0, true)
 		for direction: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			var c := direction * extent

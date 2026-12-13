@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.8.2** · First-person survival horror in Relay Station 07.
+**v0.8.3** · First-person survival horror in Relay Station 07.
 
 [Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -62,7 +62,13 @@ Blender renders of the game models show the windup pose and card hardware. Godot
 
 All presets sample a baked 3D grid of reflected light. The closest fixtures receive shadow maps as you move between rooms. Balanced on Forward+ adds screen-space ambient occlusion. High on Forward+ also enables screen-space indirect lighting, SDFGI, screen-space reflections, work light shadows and volumetric fog. On phones and in browsers, start with Performance.
 
-The raised LCD fills about 46% of the view height. Its field of view matches the panel's size so targets keep their apparent scale. It refreshes every rendered frame and reduces resolution under sustained load. The small hip preview runs at 9–15 updates per second with extra updates on exposure and when the flash goes dark. Shadow lift, noise reduction and the reticle apply only to the LCD. Saved photographs use the original sensor image.
+The raised LCD fills about 46% of the view height. Its field of view matches the panel's size so targets keep their apparent scale. Both camera positions use the same 1280 × 800 sensor and refresh on every rendered frame. When the camera is lowered, the game simplifies distant geometry and filters the image to reduce shimmer on the smaller display. The live view pauses behind the card-change message. Shadow lift, noise reduction and the reticle apply only to the LCD. Saved photographs use the original sensor image.
+
+### Sound
+
+*Relay After Hours* plays across the title, settings and platform menus. The score fades out as the deployment countdown begins. In the browser, you may need to click the game to enable audio.
+
+Listen for the difference between the narrow passage and the wide junction. A pair of short reflections gives way to a longer, more diffuse echo as you enter the junction. A gremlin's voice follows its head. Walls and crates soften the voice until the path clears.
 
 ## Development
 
@@ -82,9 +88,11 @@ Run `python tools/make_plume_noise.py` with NumPy, SciPy and Pillow to rebuild t
 
 The game loads the player, camera and gremlin resources during the first deployment countdown and reuses them across rounds. Native builds use background loading. The web build loads these resources synchronously.
 
-The creature voice bank contains three cackles, six taunts, two variations each for leaps and swipes, six flash screeches and three death cries. Each clip has a matching 25 Hz jaw track. Rapid exposures let a screech play through until a lethal hit takes priority. The master bus adds 5 dB of gain with a limiter ceiling of −1 dB.
+The creature voice bank contains three cackles, six taunts, two variations each for leaps and swipes, six flash screeches and three death cries. Each 48 kHz clip has a matching 25 Hz jaw track. The dialogue generator uses a pronunciation guide for articulation and replaces the voiced sound with irregular throat pulses. Each phrase has its own pitch movements, catches and breaths. Rapid exposures let a screech play through until a lethal hit takes priority. The master bus adds 5 dB of gain with a limiter ceiling of −1 dB.
 
 Run `python tools/make_creature_voices.py MODEL_DIRECTORY` with kokoro-onnx, praat-parselmouth, NumPy, SciPy and FFmpeg to regenerate the voices and jaw tracks. The directory should contain `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` from the Kokoro ONNX model-files-v1.0 release. Only the rendered sounds and timing data ship in the game. `tools/make_ignition.py` generates the separate fire cue.
+
+Run `python tools/make_station_score.py` with NumPy, SciPy and FFmpeg to rebuild the 48-second stereo loop and the three switch sounds. Keep looping enabled on `relay_after_hours.ogg` in the Godot importer. The Station bus applies the early reflections and room decay before the master limiter.
 
 The gremlins cover 1.91–2.20, 2.39–2.83 or 3.08–3.58 meters per second at the start of a round. The chase speeds increase with kills, with short bursts capped at 4.85 m/s. Each creature chooses its own leading side, stride length and timing. The foot and hand poses follow distance traveled. The motion test replays seeded approaches and checks for planted hands, claw alignment, ear poses, lateral movement, committed attacks, dodges and falls.
 

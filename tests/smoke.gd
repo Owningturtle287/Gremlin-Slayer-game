@@ -14,6 +14,21 @@ func run() -> void:
 	root.add_child(game)
 	await process_frame
 	expect(game.screen == "main", "launches at the main menu")
+	var room := AudioServer.get_bus_index(&"Station")
+	expect(room > 0 and AudioServer.get_bus_send(room) == &"Master", "room feeds the limiter")
+	expect(AudioServer.get_bus_effect(room, 0) is AudioEffectDelay and AudioServer.get_bus_effect(room, 1) is AudioEffectReverb,
+		"early reflections and a diffuse tail")
+	var audio: Node = game.audio
+	expect(audio.music.bus == &"Station" and audio.foley.bus == &"Station" and audio.ambience.bus == &"Station", "shared room")
+	expect(audio.score_target == 1.0 and audio.music.stream.loop and absf(audio.music.stream.get_length()-48.0) < 0.05,
+		"title screen uses the looped score")
+	var corridor: float = audio.reflections.wet
+	audio.update_room(-16.0, 1.0)
+	expect(audio.reflections.wet > corridor, "the junction has more reverberation")
+	audio.update_room(3.0, 1.0)
+	expect(is_equal_approx(audio.reflections.wet, corridor), "return to corridor acoustics")
+	var clicks := []
+	game.interface.menu_press.connect(func(action: String) -> void: clicks.append(action))
 	expect(game.round_scripts.is_empty() and game.loading.is_empty(), "round assets deferred until deployment")
 	var limiter := AudioServer.get_bus_effect(0, 0) as AudioEffectHardLimiter
 	expect(limiter != null and limiter.pre_gain_db == 5.0 and limiter.ceiling_db == -1.0, "master gain and ceiling")
@@ -29,16 +44,20 @@ func run() -> void:
 	press("MOBILE MODE")
 	expect(game.screen == "lobby", "mobile platform opens the mode lobby")
 	press("BASIC SURVIVAL 100")
+	expect(clicks == ["settings", "back", "platform", "mobile", "launch"], "menu switch feedback once per press")
+	expect(audio.score_target == 0.0, "countdown fades the score")
 	expect(game.screen == "countdown" and game.interface.count.text == "10", "deploy starts at ten seconds")
 	await create_timer(0.25).timeout
 	expect(game.screen == "countdown", "deployment requires the countdown")
 	press("CANCEL")
+	expect(audio.score_target == 1.0, "cancelling restores title music")
 	expect(game.screen == "lobby" and game.player == null, "cancel returns to the lobby")
 	press("BASIC SURVIVAL 100")
 	game.countdown_end = Time.get_ticks_msec()
 	await process_frame
 	await process_frame
 	expect(game.screen == "game" and game.player.mobile_mode, "mobile loads the shared first-person scene")
+	expect(audio.score_target == 0.0, "music stays off during play")
 	expect(game.round_scripts.size() == 2 and game.loading.is_empty(), "the round resources finished loading")
 	expect(game.round_state.living.size() == 1, "one gremlin spawns in mobile mode")
 	var first_gremlin: Node3D = game.round_state.living[0]
@@ -216,6 +235,7 @@ func run() -> void:
 func press(words: String) -> void:
 	for child in game.interface.column.get_children():
 		if child is Button and child.text == words:
+			child.button_down.emit()
 			child.pressed.emit()
 			return
 	expect(false, "button exists: " + words)

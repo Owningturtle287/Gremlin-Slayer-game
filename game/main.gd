@@ -64,6 +64,7 @@ func _ready() -> void:
 	interface.preference.connect(set_preference)
 	audio = STATION_AUDIO.new()
 	add_child(audio)
+	interface.menu_press.connect(audio.button_press)
 	apply_preferences()
 	get_viewport().size_changed.connect(check_orientation)
 	check_orientation()
@@ -71,6 +72,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	audio.update_room(player.global_position.z if is_instance_valid(player) else preview.global_position.z, delta)
 	if photo_writer.is_started() and not photo_writer.is_alive():
 		finish_write()
 	if screen == "countdown":
@@ -195,6 +197,7 @@ func change_screen(next: String) -> void:
 		preview.make_current()
 	if screen != "countdown":
 		interface.set_fade(0.0)
+	audio.set_title(not is_instance_valid(player) and screen in ["main", "settings", "platform", "lobby"])
 	interface.show_menu(screen, platform, prefs, native_mobile, is_web)
 	if screen in ["victory", "defeat"]:
 		interface.result.text = "%d / %d GREMLINS    ·    %d EXPOSURES" % [
@@ -223,7 +226,6 @@ func deploy() -> void:
 	add_child(player)
 	player.mobile_mode = platform == "mobile"
 	player.step.connect(audio.footstep)
-	player.equipment.mobile = player.mobile_mode or native_mobile
 	player.equipment.sound.connect(audio.play_cue)
 	player.equipment.photograph.connect(save_photo, CONNECT_DEFERRED)
 	round_state = round_scripts[SURVIVAL_PATH].new()
@@ -257,6 +259,7 @@ func resume() -> void:
 	if not is_instance_valid(player) or rotated or round_state.over:
 		return
 	screen = "game"
+	audio.set_title(false)
 	player.camera.make_current()
 	player.set_active(true)
 	round_state.set_active(true)

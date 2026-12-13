@@ -17,7 +17,7 @@ from scipy import ndimage, signal
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = Path(sys.argv[1])
 SYNTH = Kokoro(str(MODELS / "kokoro-v1.0.int8.onnx"), str(MODELS / "voices-v1.0.bin"))
-SR = 24000
+SR = 48000
 RNG = np.random.default_rng(6081)
 BANK = {"CACKLES": [], "TAUNTS": [], "LEAPS": [], "SWIPES": [],
         "SCREECHES": [], "DEATH_CRIES": []}
@@ -57,79 +57,120 @@ def throat(t, f0, jaw, grit):
     source *= .48 + fold
     # Move the resonances from a pinched snarl to an open bark. Interpolate
     # gains over short overlapping frames so rapid jaw changes stay continuous.
-    f, times, spec = signal.stft(source, SR, nperseg=768, noverlap=672)
+    f, times, spec = signal.stft(source, SR, nperseg=1536, noverlap=1344)
     aperture = np.interp(times, t, jaw).clip(0, 1)
     response = .055 + .33*np.exp(-((f[:, None]-175)/170)**2)
     for low, high, width, gain in [(350, 790, 164, 1.10), (1720, 1190, 235, .91),
                                    (2650, 2210, 290, .56), (3850, 3440, 340, .31)]:
         center = low + (high-low)*aperture
         response = response + gain * np.exp(-((f[:, None]-center)/width)**2)
-    tract = signal.istft(spec * response, SR, nperseg=768, noverlap=672)[1][:len(t)]
+    tract = signal.istft(spec * response, SR, nperseg=1536, noverlap=1344)[1][:len(t)]
     return norm(band(tract, 69, 7500))
 
 
-def speak(text, speaker, median, tract, tempo, rough, laugh=False):
+def articulation(text, speaker, tempo):
+    """Use a pronunciation guide for timing and moving mouth resonances."""
     raw, rate = SYNTH.create(text, voice=speaker, speed=tempo,
                              lang="en-gb" if speaker.startswith("bm") else "en-us")
-    assert rate == SR
-    active = np.flatnonzero(np.abs(raw) > .007)
-    raw = raw[max(0, active[0]-950):active[-1]+1100]
-    sound = pm.Sound(raw, SR)
-    pitch = sound.to_pitch(.005, 60, 395)
-    # Alter resonance and voicing independently. Preserve consonants and timing.
-    median *= REGISTER
-    tuned = call([sound, pitch], "Change gender", tract * 1.056, median, 1.16, 1.0)
-    voice = norm(band(tuned.values[0], 85, 9200))
-    t = np.arange(len(voice))/SR
-    # Short irregular catches at the glottis. Modulate the path length, not
-    # the whole recording speed, so the breaks resolve back into the syllable.
-    delay = .00035*np.sin(2*np.pi*np.cumsum(22+6*irregular(t, 28))/SR)
-    voice = np.interp(t + delay, t, voice)
-    envelope = level(band(voice, 110, 2200), 22)
-    jaw = (.10 + .50*envelope).clip(0, 1)
-    pitch_track = pitch.selected_array["frequency"]
-    voiced = pitch_track > 0
-    contour = np.interp(t, pitch.xs()[voiced], pitch_track[voiced])
-    contour *= median / np.median(contour)
-    # Keep a rough lower octave under each vowel, with breath in the gaps.
-    under = throat(t, np.clip(contour * .62, 59, 124), jaw, .89)
-    whisper = norm(band(RNG.standard_normal(len(t)), 1300, 6100)) * level(voice)
-    tremor = np.sin(2*np.pi*np.cumsum(31 + 5*irregular(t, 15))/SR)
-    # A pinched second resonance follows the voiced vowels. Restrict the
-    # distortion to a mid band to keep the consonants and low end distinct.
-    reed = throat(t, np.clip(contour*1.89, 155, 340), 1-jaw*.56, .38)
-    rasp = norm(band(np.tanh(2.2*voice + .58*under*envelope), 780, 3600))
-    breaks = (.5 + .5*np.sin(2*np.pi*np.cumsum(14+4*irregular(t, 9))/SR))**3
-    dry = voice*(1 + .30*tremor) + rough * envelope * (.83*under + .48*reed)
-    dry += (.25 + .19*breaks) * rasp + .13*whisper
-    if laugh:
-        # A lurch into the vowel and a catching breath at the end of the pulse.
-        u = t/t[-1]
-        dry *= (.72 + .28*np.sin(np.pi*u)) * (1 - .22*irregular(t, 13))
-    dry *= np.minimum(1, t/.007) * np.minimum(1, (t[-1]-t)/.021)
-    return norm(dry)
+    active = np.flatnonzero(np.abs(raw) > .006)
+    raw = raw[max(0, active[0]-600):active[-1]+870]
+    return norm(signal.resample_poly(raw.astype(float), SR, rate))
+
+
+def snarl(text, speaker, tempo, notes, squeeze):
+    """Replace voiced excitation throughout, including the first and last vowels.
+
+    A turbulent second fold, skipped pulses and a pinched, changing cavity
+    produce the voice. Only the unvoiced consonants keep the guide's phase.
+    """
+    guide = articulation(text, speaker, tempo)
+    t = np.arange(len(guide))/SR
+    u = t/t[-1]
+    pitch = pm.Sound(guide, SR).to_pitch(.004, 65, 480)
+    voiced = pitch.selected_array["frequency"] > 0
+    activity = np.interp(t, pitch.xs(), voiced.astype(float), left=0, right=0)
+    # A whispered vowel may have no periodicity. Always replace the low
+    # bands, and preserve the consonant edges above the voice resonances.
+    f0 = np.interp(u, np.linspace(0, 1, len(notes)), notes)
+    f0 *= 1 + .043*irregular(t, 46) + .023*irregular(t, 120)
+    flutter = np.cumsum(29 + 7*irregular(t, 22) + .06*f0) / SR
+    phase = np.cumsum(f0 * (1+.063*np.sin(2*np.pi*flutter))) / SR
+    lower = np.cumsum(f0 * (.536 + .068*irregular(t, 17))) / SR
+    choke = (.5 + .5*np.cos(2*np.pi*flutter))**3
+    pressure = (1 - .54*choke) * (1+.18*irregular(t, 92))
+    # Narrow glottal closures alternate irregularly with open, raspy ones.
+    closure = np.sin(np.pi*phase)**18 * (1+.29*np.sin(np.pi*phase+.8))
+    rattle = np.sin(np.pi*lower)**24
+    split = np.sin(np.pi*(phase*1.67 + .2*irregular(t, 25)))**14
+    turbulence = RNG.standard_normal(len(t)) * (.038 + .125*choke + .068*rattle)
+    source = (closure + .51*rattle + .39*split - .26 + turbulence) * pressure
+    window = dict(fs=SR, nperseg=1536, noverlap=1344)
+    f, times, speech = signal.stft(guide, **window)
+    carrier = signal.stft(source, **window)[2]
+    # Remove pitch from the guide spectrum. Shift the formants independently
+    # of the pulse rate to put a small, changing mouth over a coarse throat.
+    def envelope(spec):
+        power = ndimage.gaussian_filter1d(abs(spec)**2, 3.25, axis=0)
+        return np.sqrt(power + 1e-12)
+    resonances = envelope(speech)
+    openness = np.clip(level(band(guide, 160, 1850), 23) * .82, 0, 1)
+    warp = squeeze + .065*np.interp(times, t, 1-openness) + .015*irregular(times, 21)
+    shift = 1 + (warp-1) * np.clip(f[:, None]/550, 0, 1)
+    freqs = np.arange(len(f))[:, None] / shift
+    mouth = ndimage.map_coordinates(resonances, [freqs, np.broadcast_to(
+        np.arange(len(times)), freqs.shape)], order=1, mode="nearest")
+    air = np.interp(times, t, 1-activity)
+    consonants = np.clip((f[:, None]-1450)/2100, 0, 1) * (.14 + .86*air)
+    consonants = np.maximum(consonants, np.clip((f[:, None]-4500)/1700, 0, 1))
+    body = carrier / envelope(carrier) * mouth
+    spectrum = body*np.sqrt(1-consonants) + speech*np.sqrt(consonants)
+    x = signal.istft(spectrum, **window)[1][:len(t)]
+    # A coarser throat opens in sympathy with the stressed syllables.
+    low = throat(t, np.clip(f0*.58, 68, 157), openness, .77)
+    x = norm(x) * (.98 - .21*choke) + .39*low*openness*pressure
+    # Give the front of the mouth a short, changing resonant peak. This
+    # keeps the vowel transitions clear above the station's low machinery.
+    bite = band(np.tanh(1.7*x), 1000, 5200)
+    presence = band(x, 1050, 3700)
+    x += .32*norm(bite) + (.27+.19*openness)*norm(presence) + .13*band(x, 4400, 10500)
+    gate = np.minimum(1, t/.008)*np.minimum(1, (t[-1]-t)/.012)
+    return norm(x * gate)
+
+
+def catch(duration, pitch, inhale=False):
+    """Short inhaled rasp or a chittering release, with no speech guide."""
+    t = np.arange(round(duration*SR))/SR
+    u = t/duration
+    f0 = pitch * np.interp(u, [0,.27,.4,.84,1], [.77,1.18,.87,.71,.52])
+    jaw = np.sin(np.pi*u)**1.1
+    breath = norm(band(RNG.standard_normal(len(t)), 850, 7350))
+    sputter = .63 + .37*np.sin(2*np.pi*(14*t+13*t*t))
+    x = throat(t, f0, jaw*.65, 1.13)*sputter + .38*breath
+    return (x[::-1] if inhale else x) * jaw
+
+
+def taunt(name, speaker, lead, bite, gap, growl, tail):
+    first = snarl(lead[0], speaker, *lead[1:])
+    last = snarl(bite[0], speaker, *bite[1:])
+    parts = [.48*catch(.144, growl, True), first, .72*catch(gap, growl),
+             1.16*last, .60*catch(tail, growl*1.38)]
+    bake("TAUNTS", name, np.concatenate(parts))
 
 
 def bake(group, name, x):
-    x = band(np.tanh(.54 * norm(x)), 71, 9800)
-    # Bake short, diffuse tunnel reflections, keeping the direct sound in front.
-    t = np.arange(round(SR*.21))/SR
-    ir = band(RNG.standard_normal(len(t)), 170, 4350) * np.exp(-t*22)
-    ir[:round(.018*SR)] = 0
-    ir *= .145 / np.linalg.norm(ir)
-    ir[0] = 1
-    y = signal.fftconvolve(x, ir)
-    # Keep the piercing distress calls below the speech bus level.
-    target = .115 if group in ("SCREECHES", "DEATH_CRIES") else .165
-    y *= min(.82/np.max(abs(y)), target/rms(y))
+    # All reflections belong to the station. Bake direct sound with a gentle
+    # peak knee, leaving space for the simultaneous shutter and impacts.
+    x = band(norm(x), 78, 15700)
+    y = 3.1*np.tanh(x/3.1)
+    target = .124 if group in ("SCREECHES", "DEATH_CRIES") else .178
+    y *= min(.81/np.max(abs(y)), target/rms(y))
     path = ROOT / "art/creatures" / (name+".ogg")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(SR),
-                    "-ac", "1", "-i", "-", "-c:a", "libvorbis", "-q:a", "7", str(path)],
+                    "-ac", "1", "-i", "-", "-c:a", "libvorbis", "-q:a", "8", str(path)],
                    input=y.astype("<f4").tobytes(), check=True)
-    # Exclude the reflection tail from the 25 Hz mouth envelope.
-    jaw = level(band(x, 130, 1900), 32)[::SR//25]
+    jaw = level(band(y, 130, 1900), 32)[::SR//25]
     values = np.rint(9 * jaw / np.percentile(jaw, 94)).clip(0, 9)
-    keys = "".join(str(int(v)) for v in values) + "00"
+    keys = "".join(str(int(v)) for v in values) + "0"
     BANK[group].append((name, keys))
     print(group, name, round(len(y)/SR, 2), "s")
 
@@ -139,7 +180,7 @@ def cackle(name, speaker, pattern):
     # laugh and a sudden last bark instead of evenly timed spoken "ha"s.
     chunks = []
     for syllable, median, duration, gain, gap in pattern:
-        v = speak(syllable, speaker, median, .86, 1.06, .66, True)
+        v = snarl(syllable, speaker, 1.06, np.array([1.05, 1.62, 1.36, .91])*median, 1.08)
         stretched = call(pm.Sound(v, SR), "Lengthen (overlap-add)", 65, 375,
                          np.clip(duration * SR/len(v), .58, 1.32)).values[0]
         t = np.arange(len(stretched))/SR
@@ -175,15 +216,26 @@ def attack(name, leap, variant):
     bake("LEAPS" if leap else "SWIPES", name, x)
 
 
-for key, speaker, phrase, middle, tract, tempo in [
-    ("little_light", "bm_lewis", "Out goes the little light.", 98, .87, .94),
-    ("in_the_dark", "am_onyx", "Better in the dark.", 86, .89, .90),
-    ("too_slow", "am_michael", "Too slow! Too slow!", 121, .85, 1.02),
-    ("closer", "bm_george", "Come closer. Closer!", 108, .86, .96),
-    ("teeth", "am_adam", "Show me your teeth.", 95, .86, .9),
-    ("smell_fear", "am_onyx", "I can smell your fear.", 92, .9, .94),
-]:
-    bake("TAUNTS", key, speak(phrase, speaker, middle, tract, tempo, .46))
+# Write the two halves of each line as separate gestures. The second half
+# can break register, accelerate or drag through the last consonant.
+taunt("little_light", "bm_george",
+      ("Out goes", 1.15, [154, 245, 183, 122, 161], 1.087),
+      ("the little light!", 1.12, [136, 167, 232, 176, 265, 197, 103], 1.115), .128, 138, .196)
+taunt("in_the_dark", "am_fenrir",
+      ("Better", 1.19, [114, 228, 164, 116], 1.115),
+      ("in the dark!", .97, [142, 195, 173, 126, 91, 152], 1.086), .153, 119, .258)
+taunt("too_slow", "am_michael",
+      ("Too slow!", 1.24, [175, 273, 221, 157, 175], 1.105),
+      ("Too slow!", 1.10, [233, 181, 212, 160, 97], 1.128), .108, 179, .214)
+taunt("closer", "bm_george",
+      ("Come closer.", 1.21, [172, 130, 191, 232, 153, 125], 1.087),
+      ("Closer!", 1.08, [154, 282, 217, 179, 91], 1.13), .205, 105, .237)
+taunt("teeth", "am_fenrir",
+      ("Show me your", 1.22, [128, 197, 239, 168, 129, 116], 1.108),
+      ("Teeth!", .93, [161, 274, 253, 193, 119, 103, 155], 1.154), .161, 133, .189)
+taunt("smell_fear", "am_michael",
+      ("I can smell", 1.14, [135, 211, 162, 141, 230, 181], 1.11),
+      ("your fear!", 1.0, [188, 139, 243, 179, 142, 95], 1.118), .208, 109, .206)
 
 cackle("gutter_laugh", "am_michael", [
     ("Heh!", 105, .22, .72, .061), ("Hah!", 124, .18, 1.06, .012),

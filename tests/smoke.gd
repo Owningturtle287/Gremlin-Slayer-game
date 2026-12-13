@@ -14,6 +14,14 @@ func run() -> void:
 	root.add_child(game)
 	await process_frame
 	expect(game.screen == "main", "launches at the main menu")
+	expect(game.round_scripts.is_empty() and game.loading.is_empty(), "round assets deferred until deployment")
+	var limiter := AudioServer.get_bus_effect(0, 0) as AudioEffectHardLimiter
+	expect(limiter != null and limiter.pre_gain_db == 5.0 and limiter.ceiling_db == -1.0, "master gain and ceiling")
+	game.audio.set_level(0.0)
+	expect(AudioServer.is_bus_mute(0), "the louder mix still mutes fully")
+	game.audio.set_level(0.8)
+	expect(not AudioServer.is_bus_mute(0), "unmute master bus")
+	game.audio.set_level(game.prefs.volume)
 	press("SETTINGS")
 	expect(game.screen == "settings", "settings menu opens")
 	press("BACK")
@@ -31,6 +39,7 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	expect(game.screen == "game" and game.player.mobile_mode, "mobile loads the shared first-person scene")
+	expect(game.round_scripts.size() == 2 and game.loading.is_empty(), "the round resources finished loading")
 	expect(game.round_state.living.size() == 1, "one gremlin spawns in mobile mode")
 	var first_gremlin: Node3D = game.round_state.living[0]
 	expect(first_gremlin.global_position.distance_to(game.player.global_position) > 12.0, "the opening spawn is distant")

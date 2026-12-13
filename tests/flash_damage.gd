@@ -90,6 +90,75 @@ func test_sway() -> void:
 	check(sight.global_position.distance_to(projected) < 0.01, "visible plus and exposure coincide")
 
 
+func test_display() -> void:
+	var camera: Camera3D = game.player.camera
+	var original_fov := camera.fov
+	var original_quality: int = rig.quality
+	var original_preview: bool = rig.render_preview
+	var original_mobile: bool = rig.mobile
+	rig.quality = 1
+	rig.mobile = false
+	rig.render_preview = true
+	rig.set_aim(true)
+	camera.fov = 52.0
+	for rate in [120.0, 30.0, 60.0]:
+		for frame in int(rate * 4.0):
+			# Simulate the renderer consuming each UPDATE_ONCE request.
+			rig.sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			rig.update_pose(1.0 / rate, 0.0, Vector2.ZERO, camera)
+			check(rig.sensor_view.render_target_update_mode == SubViewport.UPDATE_ONCE, "raise requests every frame")
+			check(rig.photo_flash.global_transform.is_equal_approx(rig.sensor.global_transform), "current lens drives flash")
+		var expected := Vector2i(576, 360) if rate == 30.0 else Vector2i(768, 480)
+		check(rig.sensor_view.size == expected, "adaptive preview at %s Hz" % rate)
+	var center: Vector3 = rig.prop.PANEL_CENTER
+	var edge: Vector3 = Vector3.UP * rig.prop.PANEL_SIZE.y * 0.5
+	var upper := camera.unproject_position(rig.prop.frame.to_global(center + edge))
+	var lower := camera.unproject_position(rig.prop.frame.to_global(center - edge))
+	var viewport := camera.get_viewport().get_visible_rect().size
+	check(((upper + lower) * 0.5).distance_to(viewport * 0.5) < 0.1, "raised LCD centered")
+	check(absf((lower.y - upper.y) / viewport.y - 0.46) < 0.01, "raised LCD fills 46% of the view height")
+	# Project a 50 cm vertical segment into both views. Convert sensor
+	# coordinates back into display pixels using the actual panel height.
+	for distance in [4.0, 8.0, 14.0]:
+		var point := camera.to_global(Vector3(0.0, 0.0, -distance))
+		var other := point + camera.global_basis.y * 0.5
+		var outer := camera.unproject_position(point).y - camera.unproject_position(other).y
+		var inside: float = rig.sensor.unproject_position(point).y - rig.sensor.unproject_position(other).y
+		var displayed: float = inside * (lower.y - upper.y) / rig.sensor_view.size.y
+		check(absf(displayed / outer - 1.0) < 0.04, "raised subject scale at %s m" % distance)
+	rig.set_aim(false)
+	camera.fov = original_fov
+	var refreshes := 0
+	for frame in 120:
+		rig.sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		rig.update_pose(DT, 0.0, Vector2.ZERO, camera)
+		if frame == 5:
+			check(rig.sensor_view.size.x == 768, "quick re-aim does not resize")
+		if rig.sensor_view.render_target_update_mode == SubViewport.UPDATE_ONCE:
+			refreshes += 1
+	check(refreshes >= 29 and refreshes <= 32 and rig.sensor_view.size.x == 480, "hip view saves render passes")
+	rig.quality = original_quality
+	rig.render_preview = original_preview
+	rig.mobile = original_mobile
+
+
+func test_voices(victim: Gremlin) -> void:
+	var bank = Gremlin.VOICES
+	var calls: Array = bank.CACKLES + bank.TAUNTS + bank.LEAPS + bank.SWIPES + bank.SCREECHES + bank.DEATH_CRIES
+	check(calls.size() == 22 and calls.size() == bank.KEYS.size(), "voice bank and jaw timing count")
+	for clip: AudioStream in calls:
+		check(absf(bank.KEYS[clip].length() * 0.04 - clip.get_length()) < 0.22, "voice timing")
+	for family in [bank.CACKLES, bank.TAUNTS, bank.LEAPS, bank.SWIPES]:
+		var previous: AudioStream
+		for i in 12:
+			victim.play_voice(family, family == bank.LEAPS or family == bank.SWIPES)
+			var current := victim.voice.stream
+			check(current in family and previous != current, "rotate calls within the correct family")
+			check(victim.voice.pitch_scale > 0.9 and victim.voice.pitch_scale <= 1.0, "keep individual pitch near the authored register")
+			check(victim.mouth_track == bank.KEYS[current], "synchronize the selected clip")
+			previous = current
+
+
 func hit_series(region: String, expected: float, count: int, aimed: bool) -> void:
 	if session.living.is_empty():
 		session.spawn(session.OPENING)
@@ -113,9 +182,13 @@ func hit_series(region: String, expected: float, count: int, aimed: bool) -> voi
 			"%s shot %d left %.3f" % [region, n + 1, enemy.health])
 		if n < count - 1:
 			check(session.kills == previous and enemy.state != Gremlin.State.FALL, "no premature kills")
+			check(enemy.voice.stream in Gremlin.VOICES.SCREECHES, "nonlethal hit triggers a screech")
+			check(enemy.mouth_track == Gremlin.VOICES.KEYS[enemy.voice.stream], "screech jaw track")
 			check(enemy.effects.visible and not enemy.effects.burn, "smoke before ignition")
 	check(session.kills == previous + 1 and session.dying.has(enemy), "exact lethal count for " + region)
 	check(enemy.effects.burn != null and not enemy.focus.is_in_group("photo_focus_targets"), "ignite and detach")
+	check(enemy.voice.stream in Gremlin.VOICES.DEATH_CRIES and enemy.claws.stream == Gremlin.IGNITION,
+		"lethal exposure interrupts the screech with a death cry and ignition")
 	check(not enemy.receive_flash(150, point), "cannot score a second kill on a falling subject")
 	enemy._physics_process(DT)
 	check(enemy.effects.multimesh.visible_instance_count > 12, "ignition emits multiple layers")
@@ -141,11 +214,13 @@ func run() -> void:
 	rig = game.player.equipment
 	eye = game.player.camera.global_transform
 	test_sway()
+	test_display()
 	hit_series("chest", 100.0, 3, false)
 	hit_series("head", 150.0, 2, true)
 	hit_series("leg", 50.0, 6, false)
 	session.spawn(session.OPENING)
 	var victim: Gremlin = session.living[0]
+	test_voices(victim)
 	var aim := eye.looking_at(victim.focus.global_position)
 	rig.sight_shift = Vector2(0.0, -Profile.HIP_HALF * 0.6)
 	session.frame_shot(aim, aim, victim.focus)
@@ -160,20 +235,14 @@ func run() -> void:
 		await physics_frame
 	check(clock == victim.effects.clock, "pause freezes particle age")
 	game.resume()
-	var bank = Gremlin.VOICES
-	var calls: Array = bank.CACKLES + bank.TAUNTS + bank.LEAPS + bank.SWIPES
-	check(calls.size() == 13 and calls.size() == bank.KEYS.size(), "voice bank and jaw timing count")
-	for clip: AudioStream in calls:
-		check(absf(bank.KEYS[clip].length() * 0.04 - clip.get_length()) < 0.22, "voice timing")
-	for family in [bank.CACKLES, bank.TAUNTS, bank.LEAPS, bank.SWIPES]:
-		var previous: AudioStream
-		for i in 12:
-			victim.play_voice(family, family == bank.LEAPS or family == bank.SWIPES)
-			var current := victim.voice.stream
-			check(current in family and previous != current, "rotate calls within the correct family")
-			check(victim.voice.pitch_scale > 0.9 and victim.voice.pitch_scale <= 1.0, "keep the low voice register")
-			check(victim.mouth_track == bank.KEYS[current], "synchronize the selected clip")
-			previous = current
+	var first_cry := victim.voice.stream
+	victim.receive_flash(1.0, victim.focus.global_position)
+	victim.play_voice(Gremlin.VOICES.LEAPS, true)
+	check(first_cry in Gremlin.VOICES.SCREECHES and victim.voice.stream == first_cry, "a burst lets a cry play")
+	for tick in 90:
+		victim._physics_process(DT)
+	victim.receive_flash(1.0, victim.focus.global_position)
+	check(victim.voice.stream != first_cry and victim.voice.stream in Gremlin.VOICES.SCREECHES, "rotate screeches")
 	for path in ["cinders", "char", "hand_skin", "lcd", "viewmodel_sleeve"]:
 		var shader: Shader = load("res://game/" + path + ".gdshader")
 		check(shader.get_shader_uniform_list().size() > 0, "shader uniforms for " + path)

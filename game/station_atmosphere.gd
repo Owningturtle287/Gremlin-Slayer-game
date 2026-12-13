@@ -37,7 +37,7 @@ func _process(delta: float) -> void:
 
 
 func set_quality(quality: int) -> void:
-	work_spot.shadow_enabled = quality > 0
+	work_spot.shadow_enabled = quality == 2
 
 
 func vent(pos: Vector3, facing: float, graphite: Material, zinc: Material, black: Material) -> void:

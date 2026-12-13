@@ -3,13 +3,17 @@ config_version=5
 [application]
 
 config/name="Gremlin Slayer"
-config/version="0.8.1"
+config/version="0.8.2"
 run/main_scene="res://game/main.tscn"
 config/features=PackedStringArray("4.6", "Forward Plus")
 config/icon="res://art/icon.svg"
 boot_splash/show_image=false
 boot_splash/fullsize=true
 boot_splash/bg_color=Color(0.035, 0.045, 0.052, 1)
+
+[audio]
+
+buses/default_bus_layout="res://default_bus_layout.tres"
 
 [display]
 

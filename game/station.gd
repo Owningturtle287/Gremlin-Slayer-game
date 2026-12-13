@@ -100,9 +100,10 @@ func set_quality(quality: int) -> void:
 	environment.ssao_radius = 0.82
 	environment.ssao_intensity = 1.75
 	environment.ssao_light_affect = 0.15
-	environment.ssil_enabled = enhanced
+	# Balanced uses the precomputed bounce volume and contact occlusion.
+	environment.ssil_enabled = high
 	environment.ssil_radius = 1.36
-	environment.ssil_intensity = 0.37 if high else 0.64
+	environment.ssil_intensity = 0.37
 	environment.ssr_enabled = high
 	environment.sdfgi_enabled = high
 	environment.sdfgi_min_cell_size = 0.16
@@ -122,7 +123,7 @@ func set_quality(quality: int) -> void:
 	environment.volumetric_fog_detail_spread = 1.71
 	environment.volumetric_fog_anisotropy = 0.23
 	atmosphere.set_quality(quality)
-	bounce_gain = 0.45 if high else (1.26 if enhanced else 1.65)
+	bounce_gain = 0.45 if high else (1.48 if enhanced else 1.65)
 	for material in finishes.values():
 		material.set_shader_parameter("bounce_gain", bounce_gain)
 	shadow_budget = [1, 3, 5][quality] if forward else [1, 2, 3][quality]

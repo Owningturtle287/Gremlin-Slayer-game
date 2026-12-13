@@ -44,6 +44,8 @@ var view: Transform3D
 var scale_factor: float
 var origin_shift: Vector2
 var targets: Array[Dictionary] = []
+var scores: Array[float] = []
+var cone: Vector2
 
 
 func _init(transform: Transform3D, fov: float, aimed: bool, shift: Vector2) -> void:
@@ -51,11 +53,21 @@ func _init(transform: Transform3D, fov: float, aimed: bool, shift: Vector2) -> v
 	var half_size := LCD_HALF if aimed else HIP_HALF
 	scale_factor = 1.0 / (2.0 * half_size * tan(deg_to_rad(fov) * 0.5))
 	origin_shift = Vector2.ZERO if aimed else shift / half_size
+	cone = (origin_shift.abs() + Vector2.ONE) / scale_factor
 
 
 func sample(enemy: CharacterBody3D) -> void:
-	var sternum: Vector3 = enemy.chest.to_global(Vector3(0, 0.19, 0.07))
+	# A conservative sphere around the moving pelvis includes the fingers
+	# and feet at full extension. Reject distant misses before sampling joints.
+	const REACH := 1.5
 	var hip: Vector3 = enemy.pelvis.global_position
+	var center := view * hip
+	var far_depth := REACH - center.z
+	if far_depth <= 0.05 or -center.z - REACH > 25.0:
+		return
+	if absf(center.x) > REACH + cone.x * far_depth or absf(center.y) > REACH + cone.y * far_depth:
+		return
+	var sternum: Vector3 = enemy.chest.to_global(Vector3(0, 0.19, 0.07))
 	var face: Vector3 = enemy.focus.global_position
 	segment(enemy, face, enemy.head.to_global(Vector3(0, 0.08, 0.09)), HEAD)
 	segment(enemy, sternum, hip, TORSO)
@@ -87,25 +99,26 @@ func segment(enemy: CharacterBody3D, a: Vector3, b: Vector3, multiplier: float) 
 	# graze a corner even when both endpoints lie outside the brackets.
 	var lo := 0.0
 	var hi := 1.0
-	for axis in 2:
-		if absf(span[axis]) < 0.000001:
-			if absf(u[axis]) > 1.0:
+	if maxf(maxf(absf(u.x), absf(u.y)), maxf(absf(v.x), absf(v.y))) > 1.0:
+		for axis in 2:
+			if absf(span[axis]) < 0.000001:
+				if absf(u[axis]) > 1.0:
+					return
+				continue
+			var near := (-1.0 - u[axis]) / span[axis]
+			var far := (1.0 - u[axis]) / span[axis]
+			lo = maxf(lo, minf(near, far))
+			hi = minf(hi, maxf(near, far))
+			if lo > hi:
 				return
-			continue
-		var near := (-1.0 - u[axis]) / span[axis]
-		var far := (1.0 - u[axis]) / span[axis]
-		lo = maxf(lo, minf(near, far))
-		hi = minf(hi, maxf(near, far))
-		if lo > hi:
-			return
 	var t := clampf(-u.dot(span) / maxf(span.length_squared(), 1.0e-12), lo, hi)
 	var p := (u + t * span).clamp(Vector2(-1, -1), Vector2.ONE)
 	# Perspective-correct interpolation recovers the point for wall checks and smoke.
 	var world_t := t * start.z / lerpf(end.z, start.z, t)
 	var depth := -lerpf(start.z, end.z, world_t)
-	targets.append({"enemy": enemy, "point": a.lerp(b, world_t),
-		"damage": power(p) * multiplier, "score": p.length_squared() + depth * 0.00000001})
-
-
-static func nearer(a: Dictionary, b: Dictionary) -> bool:
-	return a.score < b.score
+	# Keep a short numeric index ordered as we go. Avoid script callbacks
+	# and dictionary lookups for every comparison during rapid exposures.
+	var score := p.length_squared() + depth * 0.00000001
+	var at := scores.bsearch(score, false)
+	scores.insert(at, score)
+	targets.insert(at, {"enemy": enemy, "point": a.lerp(b, world_t), "damage": power(p) * multiplier})

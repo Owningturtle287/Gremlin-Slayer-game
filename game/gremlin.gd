@@ -86,6 +86,8 @@ var health := FLASH_HEALTH
 var effects: EFFECTS
 var hit_reaction := 0.0
 var hit_side := 1.0
+var last_cry: AudioStream
+var cry_time := 0.0
 var last_call: AudioStream
 var last_attack: AudioStream
 var mouth_track := ""
@@ -106,6 +108,8 @@ var extension := 0.0
 var air := 0.0
 var rage := 0.0
 var pose_delay := 0.0
+var shadow_meshes: Array[MeshInstance3D] = []
+var shadowed := true
 var jump_origin := Vector3.ZERO
 var call_delay := 1.3
 var blink_delay := 2.0
@@ -204,6 +208,7 @@ func _ready() -> void:
 	head.add_child(focus)
 	focus.add_to_group("photo_focus_targets")
 	voice = AudioStreamPlayer3D.new()
+	voice.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	voice.name = "CreatureVoice"
 	voice.position = Vector3(0.0, 0.11, 0.11)
 	voice.unit_size = 4.5
@@ -211,6 +216,7 @@ func _ready() -> void:
 	voice.attenuation_filter_cutoff_hz = 5200.0
 	head.add_child(voice)
 	claws = AudioStreamPlayer3D.new()
+	claws.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	claws.unit_size = 3.2
 	claws.max_distance = 11.0
 	add_child(claws)
@@ -231,6 +237,8 @@ func apply_materials() -> void:
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		var visual := node as MeshInstance3D
 		visual.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		if visual.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			shadow_meshes.append(visual)
 		visual.lod_bias = 0.68
 		if visual.get_parent() == head or visual.get_parent() == jaw:
 			visual.lod_bias = 1.18
@@ -238,6 +246,14 @@ func apply_materials() -> void:
 			var original := visual.mesh.surface_get_material(surface)
 			if skins.has(original.resource_name):
 				visual.set_surface_override_material(surface, skins[original.resource_name])
+
+
+func set_shadows(enabled: bool) -> void:
+	if enabled == shadowed:
+		return
+	shadowed = enabled
+	for mesh in shadow_meshes:
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _exit_tree() -> void:
@@ -260,6 +276,7 @@ func set_volume(level: float) -> void:
 func _physics_process(delta: float) -> void:
 	elapsed += delta
 	age += delta
+	cry_time = maxf(0.0, cry_time - delta)
 	if state == State.FALL:
 		update_fall(delta)
 		effects.advance(delta, self)
@@ -272,11 +289,16 @@ func _physics_process(delta: float) -> void:
 	var distance := toward.length()
 	update_hunt(toward, distance, delta)
 	update_voice(distance, delta)
-	# Keep movement and strike timing at physics rate. Distant skeletons
-	# beyond the opening stretch can run at half the simulation rate.
+	# Hysteresis avoids rebuilding the shadow casters at the edge of the
+	# light budget. Keep nearby and attacking gremlins at full pose rate.
+	var reach := 11.0 if observer.equipment.quality == 2 else 8.0
+	set_shadows(distance < (reach + 1.0 if shadowed else reach))
 	pose_delay += delta
-	if distance > 12.0 and pose_delay < 0.032 and elapsed > delta:
-		return
+	if state == State.HUNT and distance > 6.0 and elapsed > delta and hit_reaction < 0.06:
+		var interval := 0.049 if distance > 13.0 else 0.032
+		# A distant subject can still fill the center of the raised LCD.
+		if pose_delay < interval and not (observer.equipment.aiming and observer.equipment.sensor.is_position_in_frustum(focus.global_position)):
+			return
 	update_body(toward, distance, pose_delay)
 	update_limbs()
 	pose_delay = 0.0
@@ -297,6 +319,10 @@ func receive_flash(damage: float, point: Vector3) -> bool:
 	if health <= 0.0:
 		collapse()
 		return true
+	# A burst can hit every 100 ms. Let the current cry finish its attack
+	# instead of stuttering the first syllable or layering six simultaneous voices.
+	if cry_time <= 0.0:
+		screech(false)
 	# Briefly recoil without resetting the strike clock or steering the lunge.
 	hit_side = signf(to_local(point).x)
 	hit_reaction = clampf(damage / 100.0, 0.15, 1.0)
@@ -317,7 +343,7 @@ func collapse() -> void:
 	fall_drift = (global_basis.inverse() * velocity).limit_length(5.0) * 0.055
 	fall_drift += Vector3(fall_side * 0.105, 0.0, -0.19)
 	focus.remove_from_group("photo_focus_targets")
-	voice.stop()
+	screech(true)
 	claws.stop()
 	claws.stream = IGNITION
 	claws.pitch_scale = random.randf_range(0.93, 1.06)
@@ -329,6 +355,8 @@ func collapse() -> void:
 
 func update_fall(delta: float) -> void:
 	death_time += delta
+	if shadowed and death_time > 0.57:
+		set_shadows(false)
 	if death_time >= 1.78:
 		model.hide()
 		return
@@ -344,7 +372,7 @@ func update_fall(delta: float) -> void:
 	pelvis.rotation.z = lerpf(pelvis.rotation.z, fall_side * 0.47 * drop, blend)
 	chest.rotation = chest.rotation.lerp(Vector3(0.03 - 0.33 * flinch, fall_side * 0.25, 0.0), blend)
 	head.rotation = head.rotation.lerp(Vector3(0.14 - 0.39 * flinch + 0.19 * impact, fall_side * 0.31, 0.0), blend)
-	jaw.rotation.x = lerpf(jaw.rotation.x, 0.06 + 0.36 * flinch, blend)
+	jaw.rotation.x = lerpf(jaw.rotation.x, 0.06 + 0.36 * flinch + 0.28 * mouth_opening(), blend)
 	for i in legs.size():
 		var side := legs[i].side
 		var trailing := 1.0 if side == fall_side else 0.47
@@ -518,7 +546,7 @@ func update_voice(distance: float, delta: float) -> void:
 	if distance > 16.0 or state != State.HUNT:
 		return
 	call_delay -= delta
-	if call_delay > 0.0 or voice.playing:
+	if call_delay > 0.0 or voice.playing or cry_time > 0.0:
 		return
 	# Give speech space in a crowd. Attack cues still take priority.
 	for other in pack:
@@ -529,16 +557,33 @@ func update_voice(distance: float, delta: float) -> void:
 	call_delay = random.randf_range(6.8, 12.7)
 
 
-func play_voice(clips: Array, attacking: bool) -> void:
-	var previous := last_attack if attacking else last_call
+func screech(fatal: bool) -> void:
+	var clips := VOICES.DEATH_CRIES if fatal else VOICES.SCREECHES
+	last_cry = choose_clip(clips, last_cry)
+	start_clip(last_cry)
+	# The final 210 ms is the baked tunnel echo. It can yield to a fresh hit.
+	cry_time = (last_cry.get_length() - 0.21) / voice.pitch_scale
+
+
+func choose_clip(clips: Array, previous: AudioStream) -> AudioStream:
 	var pick := random.randi_range(0, clips.size() - 1)
 	if clips[pick] == previous:
 		pick = (pick + 1) % clips.size()
-	var clip: AudioStream = clips[pick]
+	return clips[pick]
+
+
+func play_voice(clips: Array, attacking: bool) -> void:
+	if cry_time > 0.0:
+		return
+	var clip := choose_clip(clips, last_attack if attacking else last_call)
 	if attacking:
 		last_attack = clip
 	else:
 		last_call = clip
+	start_clip(clip)
+
+
+func start_clip(clip: AudioStream) -> void:
 	voice.stop()
 	voice.stream = clip
 	voice.pitch_scale = vocal_pitch * random.randf_range(0.984, 1.0)

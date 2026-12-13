@@ -38,7 +38,8 @@ func emit_at(point: Vector3, kind: Kind, duration: float) -> void:
 	var jitter := Vector3(random.randf_range(-0.069, 0.069), random.randf_range(-0.06, 0.06), random.randf_range(-0.069, 0.069))
 	multimesh.set_instance_transform(index, Transform3D(Basis.IDENTITY, point + jitter))
 	multimesh.set_instance_custom_data(index, Color(clock, 1.0 / duration, float(kind), random.randf()))
-	multimesh.visible_instance_count = maxi(multimesh.visible_instance_count, index + 1)
+	if index >= multimesh.visible_instance_count:
+		multimesh.visible_instance_count = index + 1
 	index = (index + 1) % CAPACITY
 	silence = maxf(silence, duration)
 	visible = true
@@ -75,7 +76,8 @@ func advance(delta: float, subject: CharacterBody3D) -> void:
 	clock += delta
 	silence -= delta
 	var center: Vector3 = subject.global_position
-	multimesh.custom_aabb = AABB(center - Vector3(6, 2, 6), Vector3(12, 6, 12))
+	if multimesh.custom_aabb.size == Vector3.ZERO or center.distance_squared_to(multimesh.custom_aabb.get_center()) > 4.0:
+		multimesh.custom_aabb = AABB(center - Vector3(6, 2, 6), Vector3(12, 6, 12))
 	plume.set_shader_parameter("clock", clock)
 	if burn:
 		var age: float = subject.death_time

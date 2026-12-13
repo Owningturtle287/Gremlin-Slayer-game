@@ -1,8 +1,8 @@
 extends Node
 
 const STATION = preload("res://game/station.gd")
-const PLAYER = preload("res://game/player.gd")
-const SURVIVAL = preload("res://game/survival.gd")
+const PLAYER_PATH := "res://game/player.gd"
+const SURVIVAL_PATH := "res://game/survival.gd"
 const INTERFACE = preload("res://game/interface.gd")
 const STATION_AUDIO = preload("res://game/station_audio.gd")
 const DEPLOY_SECONDS := 10.0
@@ -11,7 +11,9 @@ const PREFERENCES := "user://gremlin-slayer.cfg"
 
 var station: Node3D
 var player: CharacterBody3D
-var round_state: SURVIVAL
+var round_state: Node
+var round_scripts := {}
+var loading: Array[String] = []
 var preview: Camera3D
 var interface: CanvasLayer
 var audio: Node
@@ -137,6 +139,7 @@ func handle_command(action: String) -> void:
 		"launch":
 			countdown_end = Time.get_ticks_msec() + roundi(DEPLOY_SECONDS * 1000.0)
 			change_screen("countdown")
+			prepare_round()
 		"resume":
 			resume()
 		"retry":
@@ -195,11 +198,27 @@ func change_screen(next: String) -> void:
 	interface.show_menu(screen, platform, prefs, native_mobile, is_web)
 	if screen in ["victory", "defeat"]:
 		interface.result.text = "%d / %d GREMLINS    ·    %d EXPOSURES" % [
-			round_state.kills, SURVIVAL.GOAL, player.equipment.exposures_taken]
+			round_state.kills, round_state.GOAL, player.equipment.exposures_taken]
+
+
+# The camera, hands, creature meshes and voices are dependencies of these
+# two scripts. Defer them until Play, then reuse them for every round.
+func prepare_round() -> void:
+	for path: String in [PLAYER_PATH, SURVIVAL_PATH]:
+		if round_scripts.has(path) or loading.has(path):
+			continue
+		if not is_web and ResourceLoader.load_threaded_request(path) == OK:
+			loading.append(path)
+		else:
+			round_scripts[path] = load(path)
 
 
 func deploy() -> void:
-	player = PLAYER.new()
+	prepare_round()
+	for path in loading:
+		round_scripts[path] = ResourceLoader.load_threaded_get(path)
+	loading.clear()
+	player = round_scripts[PLAYER_PATH].new()
 	player.position = STATION.SPAWN
 	add_child(player)
 	player.mobile_mode = platform == "mobile"
@@ -207,7 +226,7 @@ func deploy() -> void:
 	player.equipment.mobile = player.mobile_mode or native_mobile
 	player.equipment.sound.connect(audio.play_cue)
 	player.equipment.photograph.connect(save_photo, CONNECT_DEFERRED)
-	round_state = SURVIVAL.new()
+	round_state = round_scripts[SURVIVAL_PATH].new()
 	add_child(round_state)
 	round_state.begin(player, station, prefs.volume)
 	round_state.finished.connect(finish_round)

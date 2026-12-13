@@ -24,6 +24,8 @@ var loudness := 0.8
 
 func _ready() -> void:
 	ambience = AudioStreamPlayer.new()
+	# Stream playback also routes browser audio through the master limiter.
+	ambience.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	foley = AudioStreamPlayer.new()
 	var mixer := AudioStreamPolyphonic.new()
 	mixer.polyphony = 12
@@ -49,6 +51,7 @@ func _exit_tree() -> void:
 
 func set_level(level: float) -> void:
 	loudness = level
+	AudioServer.set_bus_mute(0, level <= 0.0)
 	ambience.volume_db = linear_to_db(maxf(level * 0.43, 0.0001))
 
 

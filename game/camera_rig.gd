@@ -13,11 +13,16 @@ const AUTO_RECYCLE := 0.1
 const RELOAD_LENGTH := 2.22
 const FLASH_LENGTH := 0.038
 const TARGET_GROUP := "photo_focus_targets"
+const AIM_WIDTH := [640, 768, 960]
+const REDUCED_WIDTH := [512, 576, 640]
 const RELOAD_CUES := [[0.154, "latch"], [0.235, "eject"], [0.769, "insert"], [0.856, "close"]]
 
 var prop: Node3D
 var sensor_view: SubViewport
 var sensor: Camera3D
+# The raised feed subtends the same angle as the panel. A subject should
+# keep its apparent size across the bezel, apart from near-field parallax.
+var raised_fov := rad_to_deg(2.0 * atan(PROP.PANEL_SIZE.y / (2.0 * PROP.AIM_DEPTH)))
 var photo_flash: SpotLight3D
 var flash_spill: OmniLight3D
 var dropped_cards: Array[RigidBody3D] = []
@@ -44,6 +49,10 @@ var exposure_age := 1.0
 var write_hold := 0.0
 var exposures_taken := 0
 var preview_delay := 0.0
+var raised_time := 0.0
+var frame_average := 1.0 / 60.0
+var preview_limited := false
+var budget_time := 0.0
 var focus_delay := 0.0
 var focus_target: Node3D
 var focus_progress := 0.0
@@ -61,6 +70,9 @@ func _ready() -> void:
 	sensor_view = SubViewport.new()
 	sensor_view.world_3d = get_world_3d()
 	sensor_view.size = Vector2i(480, 300)
+	# The feed has a much smaller screen footprint than the main view.
+	sensor_view.mesh_lod_threshold = 2.0
+	sensor_view.positional_shadow_atlas_size = 0
 	sensor_view.gui_disable_input = true
 	sensor_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(sensor_view)
@@ -80,6 +92,7 @@ func _ready() -> void:
 		# the player viewport's expensive indirect lighting and reflections.
 		sensor.environment = station_environment.duplicate() as Environment
 		sensor.environment.sdfgi_enabled = false
+		sensor.environment.glow_enabled = false
 		sensor.environment.ssao_enabled = false
 		sensor.environment.ssil_enabled = false
 		sensor.environment.ssr_enabled = false
@@ -171,7 +184,11 @@ func framing_pitch(fov: float) -> float:
 
 
 func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> void:
+	var was_aiming := aiming
 	aiming = aim_requested and not reloading
+	if was_aiming != aiming:
+		preview_delay = 0.0
+	update_preview_budget(delta)
 	just_exposed = false
 	var was_lit := flash_time > 0.0
 	recovery = maxf(-minf(delta, AUTO_RECYCLE * 0.45), recovery - delta)
@@ -207,7 +224,7 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	sight_changed.emit(aiming or reloading or prop.aim_blend > 0.16, sight_shift)
 	confirmation = maxf(0.0, confirmation - delta)
 	prop.lcd.set_shader_parameter("confirmation", confirmation / 0.18)
-	sensor.fov = lerpf(sensor.fov, 44.0 if aiming else 55.0, 1.0 - exp(-13.0 * delta))
+	sensor.fov = lerpf(55.0, raised_fov, prop.aim_blend)
 	photo_flash.global_transform = sensor.global_transform
 	flash_spill.global_position = sensor.global_position
 	update_focus_display(delta)
@@ -307,11 +324,44 @@ func try_capture() -> void:
 		show_notice("SD CARD FULL")
 
 
-func update_sensor() -> void:
-	if not render_preview or ((reloading or preview_delay > 0.0) and not photo_pending):
+func update_preview_budget(delta: float) -> void:
+	# Drop resolution only under sustained pressure. Require a longer
+	# recovery so crossing a doorway can't churn render buffers.
+	frame_average = lerpf(frame_average, minf(delta, 0.08), minf(1.0, delta * 2.6))
+	var change := frame_average < 1.0 / 55.0 if preview_limited else frame_average > 1.0 / 43.0
+	budget_time = budget_time + minf(delta, 0.08) if change else 0.0
+	if budget_time >= (2.5 if preview_limited else 0.45):
+		preview_limited = not preview_limited
+		budget_time = 0.0
+	# Keep the larger buffer across quick re-aims. Never resize it while
+	# a captured frame is waiting for the renderer.
+	raised_time = 0.65 if aiming else maxf(0.0, raised_time - delta)
+	if photo_pending:
 		return
-	var rate := 15.0 if mobile or quality == 0 else 24.0
-	preview_delay = 1.0 / (rate * (1.5 if aiming else 1.0))
+	var width := 384 if mobile or quality == 0 else 480
+	if raised_time > 0.0:
+		if mobile:
+			width = 480 if preview_limited else 576
+		else:
+			width = REDUCED_WIDTH[quality] if preview_limited else AIM_WIDTH[quality]
+	if sensor_view.size.x != width:
+		sensor_view.size = Vector2i(width, width * 5 / 8)
+		preview_delay = 0.0
+
+
+func update_sensor() -> void:
+	if not render_preview or (reloading and not photo_pending):
+		return
+	# While raised, always draw the same pose used for this frame's flash
+	# projection. Only the small hip preview uses an independent clock.
+	if aiming:
+		preview_delay = 0.0
+	else:
+		if preview_delay > 0.0 and not photo_pending:
+			return
+		var rate := 12.0 if mobile or quality == 0 else 15.0
+		var period := 1.0 / (9.0 if preview_limited else rate)
+		preview_delay = period if photo_pending else maxf(0.0, preview_delay + period)
 	sensor_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if photo_pending and not RenderingServer.frame_post_draw.is_connected(read_photo):
 		RenderingServer.frame_post_draw.connect(read_photo, CONNECT_ONE_SHOT)

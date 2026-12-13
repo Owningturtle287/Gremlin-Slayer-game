@@ -74,8 +74,10 @@ var stride_bias := 1.0
 var on_hands := 0.0
 var turn_lean := 0.0
 var recoil := 0.0
-var ear_flex := 0.0
-var ear_speed := 0.0
+var ear_velocity: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var ear_meshes: Array[MeshInstance3D] = []
+var fold_index: Array[int] = []
+var flick_time := 0.0
 var look_time := 0.0
 var head_target := 0.0
 var head_tilt := 0.0
@@ -174,7 +176,11 @@ func _ready() -> void:
 	for side in [-1.0, 1.0]:
 		var suffix := "L" if side < 0.0 else "R"
 		eyes.append(head.get_node("Eye" + suffix))
-		ears.append(head.get_node("Ear" + suffix))
+		var ear: Node3D = head.get_node("Ear" + suffix)
+		var membrane: MeshInstance3D = ear.get_node("Ear" + suffix + "_Sculpt")
+		ears.append(ear)
+		ear_meshes.append(membrane)
+		fold_index.append(membrane.find_blend_shape_by_name("Fold"))
 		var arm: Node3D = chest.get_node("Arm" + suffix)
 		var forearm: Node3D = arm.get_node("Forearm" + suffix)
 		arms.append(arm)
@@ -295,7 +301,7 @@ func update_fall(delta: float) -> void:
 		var trailing := 1.0 if side == fall_side else 0.47
 		var kick := trailing * (flinch + 0.48 * impact)
 		eyes[i].scale.y = maxf(0.07, eyes[i].scale.y - delta * 8.0)
-		ears[i].rotation.z = lerpf(ears[i].rotation.z, side * (0.24 * impact - 0.23 * flinch), blend)
+		pose_ear(i, delta, 0.30, -0.24 - 0.20 * flinch + 0.23 * impact, 0.88, 0.0)
 		arms[i].quaternion = arms[i].quaternion.slerp(Quaternion.from_euler(
 			Vector3(0.07 - kick, side * 0.22, side * (0.69 + kick))), blend)
 		forearms[i].quaternion = forearms[i].quaternion.slerp(Quaternion.from_euler(
@@ -491,6 +497,8 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 	if look_time <= 0.0:
 		look_time = random.randf_range(0.32, 1.58)
 		head_target = random.randf_range(-0.21, 0.21)
+		flick_time = 0.24
+	flick_time = maxf(0.0, flick_time - delta)
 	head_tilt = lerpf(head_tilt, head_target, 1.0 - exp(-11.0 * delta))
 	var cycle := TAU * gait
 	var sway := sin(cycle - 0.48) * walking * lead
@@ -515,22 +523,73 @@ func update_body(toward: Vector3, distance: float, delta: float) -> void:
 		head_tilt * (0.66 + curiosity) + 0.12 * sway + twist * 0.24 + 0.075 * turn_lean)
 	jaw.rotation.x = 0.043 + 0.017 * inhale + vocal * 0.27 + windup * 0.21 + extension * 0.45
 	jaw.rotation.x += on_hands * (0.12 + 0.042 * load) + 0.06 * landing
-	# Spring the ear tips on acceleration, footfall, and landing.
-	var flex_target := -0.17 * recoil + 0.085 * load + 0.15 * push - 0.29 * landing
-	ear_speed += (flex_target - ear_flex) * 230.0 * delta
-	ear_speed *= exp(-12.0 * delta)
-	ear_flex += ear_speed * delta
 	blink_delay -= delta
 	if blink_delay <= 0.0:
 		blink = 0.16
 		blink_delay = random.randf_range(2.2, 6.2)
 	blink = maxf(0.0, blink - delta)
 	for i in range(eyes.size()):
-		var side := legs[i].side
 		eyes[i].scale.y = 1.0 - 0.92 * sin(blink / 0.16 * PI)
-		ears[i].rotation = Vector3(0.05 * sin(elapsed * 5.0 + side) + vocal * 0.12,
-			side * (0.095 * walking + 0.17 * on_hands + 0.12 * windup - 0.14 * extension),
-			side * (ear_flex + 0.052 * inhale + 0.09 * twitches) - 0.13 * turn_lean)
+		express_ear(i, delta, inhale, vocal, load, landing)
+
+
+func express_ear(i: int, delta: float, breath: float, vocal: float, load: float, landing: float) -> void:
+	var side := legs[i].side
+	var sweep := 0.0
+	var lift := 0.0
+	var fold := 0.0
+	var flick := 0.0
+	match state:
+		State.HUNT:
+			# Listen on the side of the head tilt, then pin both ears in a rush.
+			var listening := 1.0 if side * head_target > 0.0 else 0.18
+			var rush := smoothstep(2.25, 4.2, ground_speed)
+			if maneuver == Move.BURST:
+				rush = 1.0
+			flick = sin(PI * flick_time / 0.24) * listening * (1.0 - rush)
+			sweep = 0.04 + 0.51 * rush - 0.20 * flick + 0.14 * side * watch_yaw
+			lift = 0.12 - 0.23 * rush + 0.20 * flick - 0.08 * recoil + 0.09 * load
+			fold = 0.08 + 0.55 * rush + 0.17 * load
+			if maneuver == Move.CHECK:
+				lift += 0.12 + 0.19 * listening
+				sweep -= 0.23
+			elif maneuver == Move.CUT:
+				lift -= 0.23 * side * cut_side
+				sweep += 0.22 * side * cut_side
+		State.COIL:
+			# A brief alert flare gives way to a tucked silhouette before takeoff.
+			sweep = lerpf(-0.15, 0.72, windup)
+			lift = lerpf(0.33, -0.19, windup) + side * attacking_side * 0.08
+			fold = windup * 0.78
+		State.STRIKE:
+			sweep = 0.77 if leap else 0.32 + side * attacking_side * 0.22
+			lift = -0.13 + 0.17 * extension
+			fold = 0.96 if leap else 0.48
+		State.RECOVER:
+			sweep = 0.31 * extension
+			lift = 0.10 - 0.45 * landing
+			fold = 0.13 + 0.72 * landing
+	lift += 0.035 * breath + 0.085 * vocal - 0.11 * side * turn_lean
+	pose_ear(i, delta, sweep, lift, clampf(fold, 0.0, 1.0), 0.16 * vocal - 0.18 * flick)
+
+
+func pose_ear(i: int, delta: float, sweep: float, lift: float, fold: float, cup: float) -> void:
+	# Damped hinge, followed by a softer bend at the tip. Keep the integration
+	# step small even when pose updates drop to half rate in the distance.
+	var side := legs[i].side
+	var target := Vector3(cup, side * sweep, side * lift)
+	var angle := ears[i].rotation
+	var speed := ear_velocity[i]
+	var steps := maxi(1, ceili(delta * 120.0))
+	var dt := delta / steps
+	var rate := 26.0 if side == lead else 23.0
+	for step in steps:
+		speed += ((target - angle) * rate * rate - 1.34 * rate * speed) * dt
+		angle += speed * dt
+	ear_velocity[i] = speed
+	ears[i].rotation = angle
+	var previous := ear_meshes[i].get_blend_shape_value(fold_index[i])
+	ear_meshes[i].set_blend_shape_value(fold_index[i], lerpf(previous, fold, 1.0 - exp(-12.0 * delta)))
 
 
 func advance_contact(contact: Contact, phase: float, stance: float, home: Vector3,
@@ -576,7 +635,7 @@ func update_limbs() -> void:
 			home += Vector3(side * 0.05, air * 0.65, -air * (0.29 + side * 0.12))
 		var foot_down := advance_contact(leg, phase, 0.40 - 0.09 * on_hands, home,
 			0.125 + 0.06 * on_hands, rotation.y + side * 0.14)
-		var palm_home := Vector3(side * 0.321, 0.271, 0.51 + side * lead * 0.055)
+		var palm_home := Vector3(side * 0.321, 0.244, 0.51 + side * lead * 0.055)
 		var hand_down := advance_contact(leg.palm, fposmod(phase - 0.49, 1.0), 0.28,
 			palm_home, 0.245, rotation.y - side * 0.35)
 		plant_leg(leg)
@@ -600,15 +659,18 @@ func pose_arm(i: int, phase: float) -> void:
 		side * (0.13 - slash * 0.39), side * (0.08 + 0.51 * gather - 0.11 * swing + 0.17 * slash))
 	forearms[i].rotation = Vector3(-0.39 + 0.23 * swing - 0.86 * gather - 0.16 * slash,
 		-side * (0.39 + 0.14 * sin(elapsed * 3.1 + strand)), -side * 0.17)
-	hands[i].rotation = Vector3(-0.09 + 0.24 * swing - 0.17 * gather + 0.58 * slash, side * slash * 0.48,
-		side * (0.14 + 0.29 * gather))
+	# A shoulder twist must not turn the claws sideways. Define a mirrored
+	# wrist in body space before blending to ground contact or a strike.
+	var wrist := Basis.from_euler(Vector3(0.21 + 0.18 * swing + 0.12 * gather,
+		-side * 0.14, -side * (0.14 + 0.07 * gather)))
+	hands[i].basis = forearms[i].global_basis.orthonormalized().inverse() * global_basis.orthonormalized() * wrist
 	if extension > 0.0 and (leap or side == attacking_side):
 		reach_for_player(i, side)
 		return
 	var weight := smoothstep(0.16, 0.88, on_hands)
 	if weight <= 0.001:
 		return
-	var palm_pitch := 0.59 - 0.87 * sin(PI * leg.palm.progress)
+	var palm_pitch := 0.40 - 0.72 * sin(PI * leg.palm.progress)
 	var alignment := Basis(Vector3.UP, leg.palm.plant_yaw) * Basis(Vector3.RIGHT, palm_pitch)
 	guide_hand(i, leg.palm.plant, alignment, weight)
 
@@ -622,7 +684,7 @@ func reach_for_player(i: int, side: float) -> void:
 	var target := to_global(Vector3(x, y, 0.88 if leap else 0.79))
 	var yaw := -side * (0.17 if leap else 0.35 + across * 0.66)
 	var facing := global_basis.orthonormalized() * Basis(Vector3.UP, yaw)
-	guide_hand(i, target, facing * Basis(Vector3.RIGHT, -1.18), smoothstep(0.0, 0.92, extension))
+	guide_hand(i, target, facing * Basis(Vector3.RIGHT, -1.06), smoothstep(0.0, 0.92, extension))
 
 
 func guide_hand(i: int, target: Vector3, alignment: Basis, weight: float) -> void:

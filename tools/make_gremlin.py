@@ -472,15 +472,19 @@ for side, suffix in [(-1, "L"), (1, "R")]:
         t = i - 1.5
         start = palm + Vector((s * (0.019 + t * 0.028), -0.021, -0.029 + t * 0.004))
         end = start + Vector((s * (0.01 + t * 0.027), -0.044, -0.144 + abs(t) * 0.021))
-        last = end + Vector((-s * 0.009, -0.019, -0.011))
+        # Continue along each fingertip before hooking under it. Mirror the
+        # finger fan and curl together so neither hand rakes across the palm.
+        along = (end - start).normalized()
+        hook = Vector((-s * .24, .96, 0))
+        last = end + along * .019
         hand.tube([wrist + Vector((s*.011*t,.023,0)),
                    palm + Vector((s*(.008 + .021*t),.033,0)),start + Vector((0,.024,-.012))],
                   [(.003,.003),(.009,.011),(.012,.009)],skin,sides=7)
         cuff(hand,start,end,[.018,.017,.015,.016,.017,.014,.013,.012,.012],
              [(.19,.074),(.56,.081),(.95,.092)],9)
-        hand.tube([end, last, last + Vector((-s * 0.007, -0.015, -0.011)),
-                   last + Vector((-s * 0.019, -0.033, -0.031))],
-                  [(0.012, 0.011), (0.011, 0.009), (0.007, 0.005), (0.0005, 0.0005)],
+        hand.tube([end, last, last + along * .018 + hook * .005,
+                   last + along * .032 + hook * .015, last + along * .042 + hook * .032],
+                  [(.012, .011), (.012, .010), (.009, .008), (.005, .004), (.0005, .0005)],
                   horn, 2, 12)
     thumb = palm + Vector((-s * 0.028, -0.012, 0.018))
     hand.tube([thumb, thumb + Vector((-s * 0.037, -0.010, -0.028)),
@@ -542,6 +546,16 @@ for obj in list(bpy.context.scene.objects):
         origin = Vector(obj.parent["anchor"])
         for v in obj.data.vertices:
             v.co = sculpt(origin + v.co) - sculpt(origin)
+        if obj.parent.name in ("EarL", "EarR"):
+            # The entire pinna, including the ridges and both membrane faces,
+            # follows one continuous bend. Leave the cartilage at the base fixed.
+            obj.shape_key_add(name="Basis")
+            fold = obj.shape_key_add(name="Fold")
+            for vertex in fold.data:
+                x, y, z = vertex.co
+                u = min(1., max(0., (abs(x) - .10) / .48))
+                vertex.co = (x * (1. - .086 * u**3),
+                             y + .116 * u**2, z - .121 * u**2)
     elif obj.type == 'EMPTY':
         parent = Vector(obj.parent["anchor"]) if obj.parent else Vector()
         obj.location = sculpt(obj["anchor"]) - sculpt(parent)

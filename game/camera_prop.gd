@@ -8,8 +8,11 @@ const LEFT_HAND_MODEL = preload("res://art/equipment/hand_left.glb")
 const ARM = preload("res://game/viewmodel_arm.gd")
 const LCD = preload("res://game/lcd.gdshader")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
-const HIP := Vector3(0.37, -0.218, -0.994)
-const AIM := Vector3(0.046, -0.052, -0.710)
+const HIP := Vector3(0.367, -0.198, -0.896)
+const PANEL_CENTER := Vector3(-0.036, -0.002, 0.108)
+const PANEL_SIZE := Vector2(0.216, 0.135)
+const AIM_DEPTH := 0.302
+const AIM := Vector3(0, 0, -AIM_DEPTH) - PANEL_CENTER
 const RIGHT_GRIP := Vector3(0.213, -0.226, 0.125)
 const RIGHT_GRIP_ROTATION := Vector3(0.070, 0.11, -1.39)
 const SUPPORT := Vector3(-0.121, -0.221, -0.013)
@@ -70,6 +73,8 @@ var release_button: Node3D
 var shutter_age := 1.0
 var aim_lag := 0.0
 var meter: Label3D
+var displayed_count := -1
+var displayed_drive := false
 var lcd: ShaderMaterial
 var lcd_capacity: Label3D
 var lcd_write: Label3D
@@ -195,23 +200,25 @@ func build_hand(left: bool) -> Node3D:
 func build_camera_display() -> void:
 	var display := MeshInstance3D.new()
 	var panel := QuadMesh.new()
-	panel.size = Vector2(0.216, 0.135)
+	panel.size = PANEL_SIZE
+	display.name = "LiveView"
 	display.mesh = panel
-	display.position = Vector3(-0.036, -0.002, 0.108)
+	display.position = PANEL_CENTER
 	lcd = ShaderMaterial.new()
 	lcd.shader = LCD
 	preload("res://game/flash_profile.gd").configure_lcd(lcd)
 	display.material_override = lcd
 	display.layers = 2
+	display.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	frame.add_child(display)
-	lcd_capacity = text_stamp(frame, "SD 30/30", Vector3(0.066, -0.058, 0.1093), 29, 0.00059, Color("#d5f3e8"))
+	lcd_capacity = text_stamp(frame, "SD 30/30", Vector3(0.066, -0.0565, 0.1093), 58, 0.000267, Color("#d5f3e8"))
 	lcd_capacity.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	lcd_capacity.outline_size = 3
+	lcd_capacity.outline_size = 5
 	lcd_capacity.outline_modulate = Color("#091416")
-	lcd_write = text_stamp(frame, "WRITING", Vector3(-0.136, 0.052, 0.1093), 29, 0.00059, Color("#a7e7cd"))
+	lcd_write = text_stamp(frame, "WRITING", Vector3(-0.136, 0.054, 0.1093), 58, 0.000267, Color("#a7e7cd"))
 	lcd_write.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	lcd_write.outline_size = 3
+	lcd_write.outline_size = 5
 	lcd_write.hide()
 	lcd_warning = text_stamp(frame, "SD CARD FULL", Vector3(-0.036, 0.006, 0.1097), 72, 0.00046, Color("#ffe1a8"))
 	lcd_warning.outline_size = 3
@@ -352,26 +359,32 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	var step := Vector3(sin(gait) * 0.013, cos(gait * 2.0) * 0.010, sin(gait) * 0.010)
 	var drift := Vector3(-inertia.x, inertia.y, 0.0) * 0.22
 	var shake := Vector3(impulse_side * recoil * 0.055, -recoil * 0.15, recoil * 0.68 + stroke * 0.018) * motion
+	# Bracing the camera near the eye limits physical travel. The optical
+	# sway and shot direction still come from the same angular displacement.
+	shake *= lerpf(1.0, 0.48, aim_blend)
 	var shoulder := (aim_blend - aim_lag) * motion
 	var seating := smoothstep(0.74, 0.77, reload_phase) * (1.0 - smoothstep(0.77, 0.825, reload_phase))
 	shake += Vector3(seating * 0.017, -absf(shoulder) * 0.049, -seating * 0.015) * motion
 	var base := HIP.lerp(AIM, aim_blend)
 	var pose: Array = REST_POSE if reload_phase == 0.0 else sample_pose(CAMERA_KEYS, reload_phase)
-	frame.position = base + pose[0] + (step * carried_motion + drift) * sway + shake
+	var carry := (step * carried_motion + drift) * sway + Vector3(breath.x, -breath.y, breath.y * 0.54) * 0.31 * sway
+	frame.position = base + pose[0] + carry * lerpf(1.0, 0.50, aim_blend) + shake
 	frame.rotation = Vector3(-0.061, -0.095, -0.035).lerp(Vector3.ZERO, aim_blend)
 	frame.rotation += pose[1] + Vector3(recoil * 1.18, -recoil * impulse_side * 0.18, inertia.x * 0.35 * sway) * motion
 	frame.rotation += Vector3(-optical_sway.y, -optical_sway.x, optical_sway.x * 0.36)
-	frame.position += Vector3(breath.x, -breath.y, breath.y * 0.54) * 0.31 * sway
 	frame.rotation.z += (0.13 * shoulder + 0.016 * stroke * impulse_side - 0.032 * seating) * motion
+	# Pivot at the LCD while sighting so a shutter stroke cannot kick it off center.
+	frame.position += (PANEL_CENTER - frame.basis * PANEL_CENTER) * aim_blend
 	update_reload(reload_phase)
 	if not is_equal_approx(last_curl, shutter_press):
 		grip_release(shutter_press)
 		last_curl = shutter_press
 	pose_left_fingers(reload_phase)
 	update_arms()
-	var text := "%s / %02d" % ["AUTO" if automatic else "SEMI", remaining]
-	if meter.text != text:
-		meter.text = text
+	if remaining != displayed_count or automatic != displayed_drive:
+		displayed_count = remaining
+		displayed_drive = automatic
+		meter.text = "%s / %02d" % ["AUTO" if automatic else "SEMI", remaining]
 		lcd_capacity.text = "SD %02d/30" % remaining
 		lcd_capacity.modulate = Color("#ffc78b") if remaining <= 5 else Color("#d5f3e8")
 	indicator.emission_energy_multiplier = lerpf(0.12, 2.5, flash)

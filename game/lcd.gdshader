@@ -1,7 +1,7 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled;
+render_mode unshaded, cull_disabled, fog_disabled;
 
-uniform sampler2D feed : filter_linear;
+uniform sampler2D feed : filter_linear, repeat_disable;
 uniform float half_extent;
 uniform float plus_size;
 uniform float stroke;
@@ -30,9 +30,30 @@ float sight(vec2 offset) {
 	return min(min(crosshair, bracket), stipple);
 }
 
+// Apply visibility changes on the glass only. The photograph always gets
+// the unmarked sensor texture. Lift the shadows without clipping the flash.
+vec3 viewfinder(vec2 uv) {
+	vec3 c = texture(feed, uv).rgb;
+	if (aim > 0.5) {
+		vec2 dx = vec2(1.0 / float(textureSize(feed, 0).x), 0.0);
+		vec2 dy = vec2(0.0, 1.0 / float(textureSize(feed, 0).y));
+		vec3 average = (texture(feed, uv + dx).rgb + texture(feed, uv - dx).rgb
+				+ texture(feed, uv + dy).rgb + texture(feed, uv - dy).rgb) * 0.25;
+		// Smooth fine noise within surfaces, retaining silhouettes. No
+		// previous-frame samples, so a moving subject leaves no trail.
+		vec3 detail = abs(average - c);
+		float contrast = max(detail.r, max(detail.g, detail.b));
+		c = mix(c, average, 0.48 * (1.0 - smoothstep(0.012, 0.085, contrast)));
+	}
+	c = max(c, vec3(0.0));
+	float light = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	float lift = mix(1.35, 1.70, aim);
+	c *= lift / (1.0 + (lift - 1.0) * light);
+	return pow(c, vec3(0.86)) + vec3(0.003, 0.006, 0.007);
+}
+
 void fragment() {
-	vec3 live_view = texture(feed, UV).rgb;
-	live_view = pow(max(live_view, vec3(0.0)), vec3(0.88));
+	vec3 live_view = viewfinder(UV);
 	vec2 p = (UV - 0.5) * vec2(1.6, 1.0) / half_extent;
 	float d = sight(p);
 	float aa = max(0.001, 0.62 * fwidth(p.y));
@@ -40,19 +61,17 @@ void fragment() {
 	float shadow = (1.0 - smoothstep(0.0, 2.5 * aa, d)) * aim;
 	vec3 marker = mix(vec3(0.94, 0.97, 0.94), vec3(0.50, 1.0, 0.74), focus_lock);
 	marker = mix(marker, vec3(1.0, 0.45, 0.12), confirmation);
-	float edge = smoothstep(0.39, 0.72, length(UV - 0.5)) * 0.11;
-	float glow = 0.008 * sin(UV.y * 520.0);
-	vec3 image = mix((live_view * (1.0 - edge) + vec3(0.008, 0.014, 0.016) + glow) * (1.0 - 0.76 * shadow), marker, guides);
-	float card_plate = step(0.68, UV.x) * step(0.82, UV.y) * step(UV.x, 0.988) * step(UV.y, 0.974);
-	image = mix(image, vec3(0.019, 0.038, 0.039), card_plate * 0.90);
+	vec3 image = mix(live_view * (1.0 - 0.80 * shadow), marker, guides);
+	float card_plate = step(0.64, UV.x) * step(0.828, UV.y) * step(UV.x, 0.994) * step(UV.y, 0.99);
+	image = mix(image, vec3(0.010, 0.022, 0.025), card_plate * 0.92);
 	// A small recording bar moves with each exposure. The foreground
 	// display cues never become part of the stored lens image.
 	float curtain = (1.0 - smoothstep(0.035, 0.16, abs(UV.y - capture_phase))) * (1.0 - smoothstep(0.60, 1.0, capture_phase));
-	image = mix(image, vec3(0.025, 0.042, 0.047), curtain * mix(0.62, 0.13, continuous));
-	float record_strip = step(UV.y, 0.115);
+	image = mix(image, vec3(0.025, 0.042, 0.047), curtain * mix(0.42, 0.075, continuous) * (1.0 - aim));
+	float record_strip = step(UV.y, 0.158);
 	image = mix(image, vec3(0.018, 0.047, 0.045), record_strip * write_activity * 0.88);
 	float anchor = mod(exposure_index * 0.13 + capture_phase * 0.62, 1.0);
-	float progress = step(0.60, UV.x) * step(UV.x, 0.958) * step(0.031, UV.y) * step(UV.y, 0.052);
+	float progress = step(0.60, UV.x) * step(UV.x, 0.958) * step(0.066, UV.y) * step(UV.y, 0.09);
 	float fill = step(UV.x, 0.60 + anchor * 0.358);
 	image = mix(image, mix(vec3(0.10, 0.19, 0.19), vec3(0.48, 0.93, 0.77), fill), progress * write_activity);
 	float dialog = step(0.18, UV.y) * step(UV.y, 0.78);

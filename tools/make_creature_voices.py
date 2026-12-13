@@ -19,7 +19,9 @@ MODELS = Path(sys.argv[1])
 SYNTH = Kokoro(str(MODELS / "kokoro-v1.0.int8.onnx"), str(MODELS / "voices-v1.0.bin"))
 SR = 24000
 RNG = np.random.default_rng(6081)
-BANK = {"CACKLES": [], "TAUNTS": [], "LEAPS": [], "SWIPES": []}
+BANK = {"CACKLES": [], "TAUNTS": [], "LEAPS": [], "SWIPES": [],
+        "SCREECHES": [], "DEATH_CRIES": []}
+REGISTER = 2**(2/12)  # Two semitones, without accelerating syllables.
 
 
 def band(x, low, high):
@@ -75,9 +77,14 @@ def speak(text, speaker, median, tract, tempo, rough, laugh=False):
     sound = pm.Sound(raw, SR)
     pitch = sound.to_pitch(.005, 60, 395)
     # Alter resonance and voicing independently. Preserve consonants and timing.
-    tuned = call([sound, pitch], "Change gender", tract, median, 1.08, 1.0)
+    median *= REGISTER
+    tuned = call([sound, pitch], "Change gender", tract * 1.056, median, 1.16, 1.0)
     voice = norm(band(tuned.values[0], 85, 9200))
     t = np.arange(len(voice))/SR
+    # Short irregular catches at the glottis. Modulate the path length, not
+    # the whole recording speed, so the breaks resolve back into the syllable.
+    delay = .00035*np.sin(2*np.pi*np.cumsum(22+6*irregular(t, 28))/SR)
+    voice = np.interp(t + delay, t, voice)
     envelope = level(band(voice, 110, 2200), 22)
     jaw = (.10 + .50*envelope).clip(0, 1)
     pitch_track = pitch.selected_array["frequency"]
@@ -85,11 +92,16 @@ def speak(text, speaker, median, tract, tempo, rough, laugh=False):
     contour = np.interp(t, pitch.xs()[voiced], pitch_track[voiced])
     contour *= median / np.median(contour)
     # Keep a rough lower octave under each vowel, with breath in the gaps.
-    under = throat(t, np.clip(contour * .57, 51, 105), jaw, .69)
+    under = throat(t, np.clip(contour * .62, 59, 124), jaw, .89)
     whisper = norm(band(RNG.standard_normal(len(t)), 1300, 6100)) * level(voice)
     tremor = np.sin(2*np.pi*np.cumsum(31 + 5*irregular(t, 15))/SR)
-    dry = voice*(1 + .22*tremor) + rough * envelope * under + .092*whisper
-    dry += .14*band(voice, 700, 4000)
+    # A pinched second resonance follows the voiced vowels. Restrict the
+    # distortion to a mid band to keep the consonants and low end distinct.
+    reed = throat(t, np.clip(contour*1.89, 155, 340), 1-jaw*.56, .38)
+    rasp = norm(band(np.tanh(2.2*voice + .58*under*envelope), 780, 3600))
+    breaks = (.5 + .5*np.sin(2*np.pi*np.cumsum(14+4*irregular(t, 9))/SR))**3
+    dry = voice*(1 + .30*tremor) + rough * envelope * (.83*under + .48*reed)
+    dry += (.25 + .19*breaks) * rasp + .13*whisper
     if laugh:
         # A lurch into the vowel and a catching breath at the end of the pulse.
         u = t/t[-1]
@@ -107,7 +119,9 @@ def bake(group, name, x):
     ir *= .145 / np.linalg.norm(ir)
     ir[0] = 1
     y = signal.fftconvolve(x, ir)
-    y *= min(.82/np.max(abs(y)), .165/rms(y))
+    # Keep the piercing distress calls below the speech bus level.
+    target = .115 if group in ("SCREECHES", "DEATH_CRIES") else .165
+    y *= min(.82/np.max(abs(y)), target/rms(y))
     path = ROOT / "art/creatures" / (name+".ogg")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(SR),
                     "-ac", "1", "-i", "-", "-c:a", "libvorbis", "-q:a", "7", str(path)],
@@ -151,7 +165,8 @@ def attack(name, leap, variant):
     post = np.interp(v, [0, .052, .17, .47, .62, .8, 1], [0, 1, .94, .76, .51, .24, 0])
     f0 = np.interp(u, [0, .6, 1], [68, 95, 74]) + variant*6
     f0 += np.interp(v, [0, .11, .31, .62, 1], [0, 87-variant*12, 38, 16, -14])
-    body = throat(t, f0, post + .23 * pre, 1.12 + .13*variant)
+    body = throat(t, f0*REGISTER, post + .23 * pre, 1.24 + .13*variant)
+    body += .29*norm(band(np.tanh(body*1.6), 760, 3600))
     air = norm(band(RNG.standard_normal(len(t)), 560+260*variant, 5050))
     rasp = norm(band(RNG.standard_normal(len(t)), 1600, 7100))
     x = body * (pre*.85 + post) + air * (.46*pre + .21*post)
@@ -183,6 +198,40 @@ cackle("snorting_fit", "am_adam", [
 for jumping, pair in [(True, ("leap_howl", "leap_roar")), (False, ("swipe_bark", "swipe_snarl"))]:
     for variation, filename in enumerate(pair):
         attack(filename, jumping, variation)
+
+def screech(name, length, pitch_knots, loudness, wobble, fatal=False):
+    """Pitch breaks, two beating folds and a breathy, tearing release."""
+    t = np.arange(round(length*SR))/SR
+    u = t/length
+    def curve(knots):
+        return np.interp(u, np.linspace(0, 1, len(knots)), knots)
+    body = curve(loudness)
+    gate = np.minimum(t/.013, 1) * np.minimum((length-t)/.034, 1)
+    flutter = np.sin(2*np.pi*np.cumsum(wobble + 2.8*irregular(t, 15))/SR)
+    f0 = curve(pitch_knots) * (1 + .048*flutter + .024*irregular(t, 53))
+    jaw = np.clip(body*.88 + .15*flutter, 0, 1)
+    shriek = throat(t, f0, jaw, .36)
+    snarl = throat(t, f0 * (.41+.04*irregular(t, 9)), 1-.63*jaw, .91)
+    # The upper fold slips in and out of sync as air pressure falls.
+    phase = np.cumsum(f0*(1.48+.06*flutter))/SR
+    whistle = np.sin(2*np.pi*phase + .54*np.sin(4*np.pi*phase))
+    air = norm(band(RNG.standard_normal(len(t)), 1150, 6500))
+    voice = (.72*shriek + (.55 if fatal else .36)*snarl + .29*whistle)
+    voice *= body * (1+.14*flutter)
+    voice += air*(.08*body + .16*np.exp(-t*39) + .10*np.sin(np.pi*u)**2)
+    bake("DEATH_CRIES" if fatal else "SCREECHES", name, voice*gate)
+
+
+# Each outline has a distinct onset, register, rhythm and release.
+screech("flash_yelp", .265, [250, 560, 477, 290, 186], [1, .93, .65, .33, 0], 19)
+screech("flash_split", .39, [316, 487, 237, 603, 437, 202], [.82, .96, .13, 1, .54, 0], 24)
+screech("flash_rip", .345, [189, 372, 630, 569, 359], [.62, .77, 1, .7, 0], 32)
+screech("flash_choke", .31, [513, 468, 212, 338, 137], [1, .95, .5, .77, 0], 15)
+screech("flash_shrill", .42, [247, 504, 441, 636, 373, 240], [.61, 1, .76, .95, .52, 0], 20)
+screech("flash_hiss", .29, [350, 483, 370, 203, 154], [.9, 1, .54, .21, 0], 34)
+screech("burn_wail", .85, [271, 556, 514, 591, 347, 308, 154], [.96, 1, .67, .94, .7, .29, 0], 14, True)
+screech("burn_break", .71, [359, 612, 404, 247, 533, 313, 132], [1, .84, .5, .18, .96, .53, 0], 21, True)
+screech("burn_rattle", .78, [212, 415, 525, 403, 254, 178, 106], [.68, .9, 1, .81, .6, .39, 0], 26, True)
 
 lines = ["# Generated by tools/make_creature_voices.py", "extends RefCounted", ""]
 tracks = ["const KEYS := {"]

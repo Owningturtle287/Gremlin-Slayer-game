@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.8.1** · First-person survival horror in Relay Station 07.
+**v0.8.2** · First-person survival horror in Relay Station 07.
 
 [Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -11,7 +11,7 @@ Open the latest successful run and scroll to **Artifacts**. GitHub requires a si
 | Android | Extract **GremlinSlayer-Android** and install the APK. Choose **Mobile Mode**. |
 | iPhone | Open the browser build in Safari and rotate to landscape. **Share → Add to Home Screen** adds an icon. Choose **Mobile Mode**. |
 | iPhone (native development) | Extract **GremlinSlayer-iOS-Xcode** on a Mac, open the Xcode project, and select your signing team and bundle identifier. |
-| Windows | Extract **GremlinSlayer-Windows** and run **GremlinSlayer.exe**. |
+| Windows | Extract the entire **GremlinSlayer-Windows** ZIP. Keep **GremlinSlayer.pck** beside **GremlinSlayer.exe** and run the EXE. Both files are needed for offline play. |
 | macOS | Extract **GremlinSlayer-macOS**, then open the app in the inner ZIP. The preview build is ad hoc signed. |
 | Linux | Extract **GremlinSlayer-Linux**, unpack the inner tarball, and run **GremlinSlayer.x86_64**. |
 
@@ -40,7 +40,7 @@ Each gremlin has 300 hidden health. The flash hits the visible body part closest
 | Torso | 100 | 3 |
 | Arm or leg | 50 | 6 |
 
-Smoke marks a hit. Keep shooting until the gremlin catches fire and falls. Embers cool into ash as the body disappears.
+Smoke and a screech mark a hit. Keep shooting until the gremlin catches fire and falls. Embers cool into ash as the body disappears.
 
 Listen for calls from the side passages. Some gremlins stalk you upright. Others drop onto their hands and bound forward, dart sideways or hesitate before a rush. Watch the ears. They perk up during a listening pause and fold back as the shoulders bunch for an attack. Sidestep as the gremlin springs and shoot during recovery.
 
@@ -60,7 +60,9 @@ Blender renders of the game models show the windup pose and card hardware. Godot
 
 ### Graphics
 
-All presets sample a baked 3D grid of reflected light. The closest fixtures receive shadow maps as you move between rooms. Balanced on Forward+ adds screen-space ambient occlusion and indirect light. High on Forward+ also enables occlusion-aware SDFGI, screen-space reflections and volumetric fog. The LCD uses a lower-cost view of the same scene. On phones and in browsers, start with Performance.
+All presets sample a baked 3D grid of reflected light. The closest fixtures receive shadow maps as you move between rooms. Balanced on Forward+ adds screen-space ambient occlusion. High on Forward+ also enables screen-space indirect lighting, SDFGI, screen-space reflections, work light shadows and volumetric fog. On phones and in browsers, start with Performance.
+
+The raised LCD fills about 46% of the view height. Its field of view matches the panel's size so targets keep their apparent scale. It refreshes every rendered frame and reduces resolution under sustained load. The small hip preview runs at 9–15 updates per second with extra updates on exposure and when the flash goes dark. Shadow lift, noise reduction and the reticle apply only to the LCD. Saved photographs use the original sensor image.
 
 ## Development
 
@@ -78,7 +80,9 @@ The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_came
 
 Run `python tools/make_plume_noise.py` with NumPy, SciPy and Pillow to rebuild the tiled noise used for skin, smoke, fire and ash. The effects share one fixed-size instance buffer per affected gremlin.
 
-The creature voice bank contains three cackles, six taunts and two variations each for leaps and swipes. Each gremlin keeps its own low vocal register. The attack clips begin with an intake during the windup and open into a snarl as the gremlin launches. Each clip has a matching 25 Hz jaw track.
+The game loads the player, camera and gremlin resources during the first deployment countdown and reuses them across rounds. Native builds use background loading. The web build loads these resources synchronously.
+
+The creature voice bank contains three cackles, six taunts, two variations each for leaps and swipes, six flash screeches and three death cries. Each clip has a matching 25 Hz jaw track. Rapid exposures let a screech play through until a lethal hit takes priority. The master bus adds 5 dB of gain with a limiter ceiling of −1 dB.
 
 Run `python tools/make_creature_voices.py MODEL_DIRECTORY` with kokoro-onnx, praat-parselmouth, NumPy, SciPy and FFmpeg to regenerate the voices and jaw tracks. The directory should contain `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` from the Kokoro ONNX model-files-v1.0 release. Only the rendered sounds and timing data ship in the game. `tools/make_ignition.py` generates the separate fire cue.
 

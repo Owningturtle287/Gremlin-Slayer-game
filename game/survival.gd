@@ -122,7 +122,6 @@ func frame_shot(eye: Transform3D, lens: Transform3D, _tracking: Node3D) -> void:
 	var profile := PROFILE.new(lens if aimed else eye, camera.fov, aimed, rig.sight_shift)
 	for enemy in living:
 		profile.sample(enemy)
-	profile.targets.sort_custom(PROFILE.nearer)
 	pending.append({"origin": eye.origin, "lens": lens.origin, "targets": profile.targets})
 
 

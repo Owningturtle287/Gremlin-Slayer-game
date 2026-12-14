@@ -2,7 +2,7 @@ extends Node3D
 
 signal sound(cue: String)
 signal photograph(image: Image)
-signal sight_changed(aiming: bool, shift: Vector2)
+signal sight_changed(aiming: bool, shift: Vector2, snap: float)
 signal exposed(eye: Transform3D, lens: Transform3D, tracking: Node3D)
 
 const PROFILE = preload("res://game/flash_profile.gd")
@@ -222,7 +222,7 @@ func update_pose(delta: float, pace: float, look: Vector2, eye: Camera3D) -> voi
 	if aiming:
 		sensor.global_position = eye.global_position.lerp(prop.lens.global_position, 0.16)
 	sensor.look_at(sensor.global_position + eye.global_basis * Vector3(sway.x, -sway.y, -1.0), eye.global_basis.y)
-	sight_changed.emit(aiming or reloading or prop.aim_blend > 0.16, sight_shift)
+	sight_changed.emit(aiming or reloading or prop.aim_blend > 0.16, sight_shift, PROFILE.snap(exposure_age, automatic))
 	confirmation = maxf(0.0, confirmation - delta)
 	prop.lcd.set_shader_parameter("confirmation", confirmation / 0.18)
 	sensor.fov = lerpf(55.0, raised_fov, prop.aim_blend)
@@ -283,7 +283,7 @@ func drop_used_card(eye: Camera3D) -> void:
 
 func view_pitch() -> float:
 	var dip := smoothstep(0.23, 0.47, reload_phase) * (1.0 - smoothstep(0.56, 0.76, reload_phase))
-	return prop.recoil * 0.28 - dip * 0.195
+	return prop.recoil * 0.39 - dip * 0.195
 
 
 func advance_reload(delta: float) -> void:

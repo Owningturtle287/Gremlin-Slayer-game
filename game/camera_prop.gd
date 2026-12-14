@@ -1,5 +1,6 @@
 extends Node3D
 
+const PROFILE = preload("res://game/flash_profile.gd")
 const SD_FRONT = preload("res://art/equipment/sd_front.jpg")
 const FINISH = preload("res://game/camera_finish.gdshader")
 const CAMERA_MODEL = preload("res://art/equipment/relay_camera.glb")
@@ -206,7 +207,7 @@ func build_camera_display() -> void:
 	display.position = PANEL_CENTER
 	lcd = ShaderMaterial.new()
 	lcd.shader = LCD
-	preload("res://game/flash_profile.gd").configure_lcd(lcd)
+	PROFILE.configure_lcd(lcd)
 	display.material_override = lcd
 	display.layers = 2
 	display.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
@@ -249,6 +250,7 @@ func update_display(delta: float, age: float, write_time: float, count: int, ful
 	lcd_warning.text = "SD CARD FULL" if full else "CARD CHANGE"
 	lcd_hint.visible = full
 	lcd.set_shader_parameter("capture_phase", curtain)
+	lcd.set_shader_parameter("snap", PROFILE.snap(age, automatic))
 	lcd.set_shader_parameter("write_activity", activity)
 	lcd.set_shader_parameter("exposure_index", float(count))
 	lcd.set_shader_parameter("continuous", float(automatic))
@@ -323,7 +325,7 @@ func set_view_layers(node: Node3D) -> void:
 
 
 func on_capture() -> void:
-	recoil_speed += lerpf(3.55, 2.42, aim_blend)
+	recoil_speed += lerpf(4.18, 2.83, aim_blend)
 	shutter_age = 0.0
 	impulse_side = -impulse_side
 	shutter_press = 1.0
@@ -335,7 +337,7 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	inertia = inertia.lerp(look.limit_length(0.12), 1.0 - exp(-13.0 * delta))
 	aim_blend = lerpf(aim_blend, float(aiming), 1.0 - exp(-14.0 * delta))
 	# A damped return gives each shutter stroke its own kick, including in a burst.
-	const RETURN_RATE := 27.0
+	const RETURN_RATE := 25.0
 	var spring := recoil_speed + RETURN_RATE * recoil
 	var damping := exp(-RETURN_RATE * delta)
 	recoil = (recoil + spring * delta) * damping
@@ -347,7 +349,7 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	aim_lag = lerpf(aim_lag, aim_blend, 1.0 - exp(-17.0 * delta))
 	dial_angle = lerpf(dial_angle, -0.81 if automatic else 0.0, 1.0 - exp(-14.0 * delta))
 	drive_dial.rotation.y = dial_angle
-	var sway := motion * lerpf(1.0, 0.29, aim_blend)
+	var sway := motion * lerpf(1.16, 0.29, aim_blend)
 	# Breathing and wrist tremor are angular displacements of the real sensor.
 	# Support the camera against the face when the LCD is raised.
 	breath_clock += delta
@@ -355,10 +357,14 @@ func update_pose(delta: float, pace: float, look: Vector2, aiming: bool, reload_
 	var breath := Vector2(0.016 * sin(1.73 * t) + 0.004 * sin(4.43 * t),
 		0.013 * sin(2.34 * t + 0.42) + 0.003 * sin(5.36 * t))
 	var stride := Vector2(sin(gait - 0.4), cos(2.0 * gait)) * 0.015 * carried_motion
-	optical_sway = (breath + stride - 0.24 * inertia) * sway
+	# The unbraced wrist trails quick turns. Keep the projected plus
+	# honest by moving the lens itself, including while running.
+	var loose := 1.0 - aim_blend
+	var lag := inertia * (0.24 + 0.16 * loose)
+	optical_sway = (breath + stride * (1.0 + 0.38 * loose) - lag) * sway
 	var step := Vector3(sin(gait) * 0.013, cos(gait * 2.0) * 0.010, sin(gait) * 0.010)
 	var drift := Vector3(-inertia.x, inertia.y, 0.0) * 0.22
-	var shake := Vector3(impulse_side * recoil * 0.055, -recoil * 0.15, recoil * 0.68 + stroke * 0.018) * motion
+	var shake := Vector3(impulse_side * recoil * 0.085, -recoil * 0.15, recoil * 0.68 + stroke * 0.018) * motion
 	# Bracing the camera near the eye limits physical travel. The optical
 	# sway and shot direction still come from the same angular displacement.
 	shake *= lerpf(1.0, 0.48, aim_blend)
@@ -489,11 +495,11 @@ func move_left_wrist(correction: Vector3, weight: float) -> void:
 
 
 func update_arms() -> void:
-	var right_shoulder := Vector3(0.35, -0.40, -0.23).lerp(Vector3(0.28, -0.39, -0.24), aim_blend)
-	var left_shoulder := Vector3(-0.29, -0.39, -0.22).lerp(Vector3(-0.25, -0.39, -0.23), aim_blend)
+	var right_shoulder := Vector3(0.33, -0.355, -0.21).lerp(Vector3(0.28, -0.39, -0.24), aim_blend)
+	var left_shoulder := Vector3(-0.265, -0.35, -0.195).lerp(Vector3(-0.25, -0.39, -0.23), aim_blend)
 	var cuff := Vector3(0.0, 0.0, 0.019)
 	right_arm.pose(frame.transform * right_hand.transform * cuff, right_shoulder, Vector3(0.48, -1.0, 0.0))
-	left_arm.pose(frame.transform * left_hand.transform * cuff, left_shoulder, Vector3(-0.58, -1.0, 0.0))
+	left_arm.pose(frame.transform * left_hand.transform * cuff, left_shoulder, Vector3(-0.74, -1.0, 0.0))
 
 
 func curl_hand(slot: int, curls: Array) -> void:

@@ -63,10 +63,12 @@ func _draw() -> void:
 	door(Vector2(0,-21),true)
 	door(Vector2(0,-11),true)
 	for row in 4:
-		for side in [-8,8]:
-			door(Vector2(side,-28-row*14),false)
+		for col in [-1,0]:
+			var cross_gate := PLAN.cross_portal(row,col)
+			door(Vector2(cross_gate.x,cross_gate.z),false)
 		for col in PLAN.GATES[row]:
-			door(Vector2(col*16,-35-14*row),true)
+			var north_gate := PLAN.north_portal(row,col)
+			door(Vector2(north_gate.x,north_gate.z),true)
 	draw_string(FONT,at(Vector2(5.4,2.5)),"ENTRY",HORIZONTAL_ALIGNMENT_LEFT,-1,14,MINT)
 	if rescuing:
 		var stroke := PackedVector2Array()
@@ -74,7 +76,7 @@ func _draw() -> void:
 			stroke.append(at(path[i]))
 		if stroke.size() > 1:
 			draw_polyline(stroke,Color("#ffa359b0"),2.6,true)
-		var goal := at(Vector2(0,3.15 if returning else -88.18))
+		var goal := at(Vector2(0,PLAN.ENTRY.z if returning else PLAN.COT.z))
 		draw_arc(goal,7,0,TAU,24,GOLD,2,true)
 		draw_circle(goal,3,GOLD)
 	var here := at(position_xz)

@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.9.0** · First-person survival horror in Relay Station 07.
+**v0.9.1** · First-person survival horror in Relay Station 07.
 
 [Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -21,7 +21,7 @@ Select **Play**, choose your controls, then pick **Savior** or **Basic Survival 
 
 **Savior** starts at the entry lock. Follow the arrow through the building to the nursery. Walk up to the baby in the cot to collect them automatically. Bring the baby back to the illuminated circle at the entry lock. You can keep using the camera while carrying the baby. Gremlins try to intercept you along the way and appear more often on the way back. There is no kill quota.
 
-Both modes use the expanded station. Thirteen rooms beyond Relay Access connect the industrial and medical wings. Use the cross-passages to get around a pack. Pause to check your location and heading. In Savior the floor plan also shows your route, and the HUD shows the next turn and the remaining walking distance.
+Both modes use the expanded station. Thirteen rooms beyond Relay Access connect the industrial and medical wings. Use the cross-passages to get around a pack. The top-right minimap keeps north at the top and shows your heading, local walkable space and the next part of the Savior route. Use the full floor plan in Pause to plan a detour. The map leaves enemy locations hidden. In Savior the floor plan also shows your route, and the HUD shows the next turn and the remaining walking distance.
 
 | Action | Desktop | Mobile |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Both modes use the expanded station. Thirteen rooms beyond Relay Access connect 
 | Replace SD card | R | Reload, beside Shoot |
 | Pause | Esc | Pause |
 
-**Basic Survival 100.** One gremlin starts about 14 meters down the corridor. Raise the camera to steady your hands and aim through the LCD. The hip sight sits just below center, clear of the camera. The LCD uses a larger, centered version of the same pattern. The plus gives full power, the dotted circle gives 75–99% and the area between the circle and square gives 1–74%. The flash misses outside the brackets. Power drops with distance from the plus.
+**Basic Survival 100.** One gremlin starts about 14 meters down the corridor. Raise the camera to steady your hands and aim through the LCD. The hip sight spans 9.6% of the screen height, drifts with your stride and trails quick turns. The centered sight on the raised LCD spans 46% of the panel height. The corner marks contract and a ring expands on each exposure. The plus stays on the optical axis. A short upward kick and alternating sideways movement affect follow-up shots. The plus gives full power, the dotted circle gives 75–99% and the area between the circle and square gives 1–74%. The flash misses outside the brackets. Power drops with distance from the plus.
 
 Each gremlin has 300 hidden health. The flash hits the visible body part closest to the center of the sight, once per exposure. Walls and crates block the shot. Autofocus confirms tracking without changing damage.
 
@@ -78,7 +78,7 @@ The raised LCD fills about 46% of the view height. Its field of view matches the
 
 *Relay After Hours* plays across the title, settings and platform menus. The score fades out as the deployment countdown begins. In the browser, you may need to click the game to enable audio.
 
-Listen for the difference between the narrow passage and the wide junction. A pair of short reflections gives way to a longer, more diffuse echo as you enter the junction. A gremlin's voice follows its head. Walls and crates soften the voice until the path clears.
+Listen for the difference between the narrow passage and the wide junction. A pair of short reflections gives way to a longer, more diffuse echo as you enter the junction. Each nonlethal flash can trigger one of six screeches. A fatal flash cuts through the cry with a longer wail, fire and a burst of sparks. Gremlins can arch back, buckle forward or spin into a fall. Their final stride, the location of the hit and the available floor space shape the movement. A gremlin's voice follows its head. Walls and crates soften the voice until the path clears.
 
 ## Development
 
@@ -92,6 +92,10 @@ godot --headless --fixed-fps 60 --script res://tests/gremlin_motion.gd
 godot --headless --fixed-fps 60 --script res://tests/survival.gd
 godot --headless --fixed-fps 60 --script res://tests/savior.gd
 ```
+
+Run `python tools/make_wear.py` with NumPy, SciPy and Pillow to rebuild the 1024 × 1024 surface data. The station shader combines its mineral relief, staining and scratch channels with concrete, brushed metal, sealed floor joints and clinical tile. The minimap reuses the navigation grid and needs no extra 3D view.
+
+Run `blender -b --factory-startup -P tools/make_swaddle.py` with Blender 4.3 to rebuild the nursery model. The cotton shader supplies the fine knitted texture in the game.
 
 The camera, hands, sleeves, and gremlins are checked-in models. `tools/make_camera_model.py`, `tools/make_player_hands.py`, and `tools/make_gremlin.py` regenerate them in Blender. `tools/make_gremlin_surfaces.py` generates the three-channel map of scales, folds and mottling with NumPy, SciPy and Pillow.
 

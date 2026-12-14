@@ -82,9 +82,9 @@ func test_sway() -> void:
 	var sight: Control = game.interface.reticle
 	var screen := sight.get_viewport().get_visible_rect().size
 	check(rig.sight_shift.is_equal_approx(Vector2(0, 0.06)), "reduced motion keeps the lowered hip mark steady")
-	check(is_equal_approx(sight.extent * 2, screen.y * 0.17), "hip brackets at half size")
+	check(is_equal_approx(sight.extent * 2, screen.y * 0.096), "compact hip brackets")
 	check(sight.global_position.is_equal_approx(screen * Vector2(0.5, 0.56)), "lower hip sight")
-	check(is_equal_approx(rig.prop.lcd.get_shader_parameter("half_extent"), 0.27), "LCD size stays unchanged")
+	check(is_equal_approx(rig.prop.lcd.get_shader_parameter("half_extent"), 0.23), "compact LCD sight")
 	var world_point: Vector3 = rig.sensor.global_position - 5.0 * rig.sensor.global_basis.z
 	var projected: Vector2 = game.player.camera.unproject_position(world_point)
 	check(sight.global_position.distance_to(projected) < 0.01, "visible plus and exposure coincide")

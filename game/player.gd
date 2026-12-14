@@ -103,6 +103,9 @@ func _process(delta: float) -> void:
 	var fov := 64.0 + smoothstep(3.30, 5.4, speed) * 4.6
 	camera.fov = lerpf(camera.fov, 52.0 if equipment.aiming else fov, 1.0 - exp(-8.0 * delta))
 	var dip: float = (equipment.view_pitch() - heel_strike * 0.006 * foot_weight) * motion
+	# Apply the previous exposure's spring to the next frame. The first
+	# photograph always samples the pose the player was looking through.
+	camera.rotation.y = equipment.prop.impulse_side * equipment.prop.recoil * 0.105 * motion
 	camera.rotation.x = clampf(pitch + dip - equipment.framing_pitch(camera.fov), -1.5, 1.5)
 	equipment.update_pose(delta, foot_weight, look * 4.8, camera)
 

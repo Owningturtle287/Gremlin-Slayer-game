@@ -8,6 +8,7 @@ var game: Node
 var paces := {}
 var moves := {}
 var attacks := {}
+var falls := {}
 var peak := 0.0
 var lateral := 0.0
 var contacts := 0
@@ -113,11 +114,15 @@ func approach(variation: int, dodge: bool) -> void:
 	check(hit_count == (0 if dodge else 1), "unexpected strike count for seed %d" % variation)
 	game.player.position = origin
 	gremlin.collapse()
+	falls[gremlin.fall_style] = true
 	gremlin._physics_process(DT)
 	check(gremlin.velocity.is_zero_approx() and not gremlin.focus.is_in_group("photo_focus_targets"), "fallen gremlin remained active")
 	var start := gremlin.head.global_position
 	for tick in 24:
 		gremlin._physics_process(DT)
+		for leg in gremlin.legs:
+			check(leg.foot.global_position.y >= -.005, "fall ankle below floor for seed %d" % variation)
+	check(gremlin.landed, "impact event failed to trigger")
 	check(gremlin.head.global_position.is_finite() and gremlin.head.global_position.y < start.y - 0.2,
 		"collapse failed to bring the head down")
 	check(hit_count == (0 if dodge else 1), "a fallen gremlin continued attacking")
@@ -143,6 +148,7 @@ func run() -> void:
 	check(contacts > 30, "hands failed to support a bound")
 	check(checked_hands > 0, "windup not exercised")
 	check(raised_ears and tucked_ears, "ears did not respond to listening and leaping")
+	check(falls.size() == 3, "missing collapse variation")
 	check(attacks.size() == 2, "missing leap or swipe")
 	if not failures:
 		print("Gremlin motion test passed")

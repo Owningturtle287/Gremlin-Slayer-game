@@ -140,10 +140,12 @@ func run() -> void:
 	equipment.set_shutter(false)
 	equipment.set_shutter(true)
 	equipment.update_pose(0.20, 0, Vector2.ZERO, player.camera)
+	expect(game.interface.reticle.snap > 0.0 and is_equal_approx(game.interface.reticle.snap, equipment.prop.lcd.get_shader_parameter("snap")), "hip and LCD brackets animate together")
 	expect(equipment.prop.lcd_write.visible, "the rear display shows a capture being written")
 	var full_output: float = equipment.photo_flash.light_energy
 	equipment.set_shutter(false)
 	equipment.update_pose(0.20, 0, Vector2.ZERO, player.camera)
+	expect(game.interface.reticle.snap == 0.0 and equipment.prop.lcd.get_shader_parameter("snap") == 0.0, "brackets settle before the next exposure")
 	equipment.toggle_drive()
 	equipment.set_shutter(true)
 	var cues := []

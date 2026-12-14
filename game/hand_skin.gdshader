@@ -12,10 +12,11 @@ void fragment() {
 	vec3 ry = cross(NORMAL, dx);
 	float det = dot(dx, rx);
 	vec3 gradient = sign(det) * (rx * dFdx(h) + ry * dFdy(h));
-	NORMAL = normalize(NORMAL * max(abs(det), 0.0000000001) - gradient * 0.00023);
+	NORMAL = normalize(NORMAL * max(abs(det), 0.0000000001) - gradient * 0.00028);
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO = COLOR.rgb * (0.90 + 0.17 * h) + vec3(0.019, 0.001, 0.0) * skin.r;
-	ROUGHNESS = 0.53 + 0.17 * skin.g;
+	float warmth = smoothstep(.18,.74,skin.r*.7 + skin.g*.3);
+	ALBEDO = COLOR.rgb * (.91 + .17*h) * mix(vec3(.99,1.01,1.025),vec3(1.10, .97,.95),warmth);
+	ROUGHNESS = .48 + .20 * skin.g;
 	SPECULAR = 0.29;
 	BACKLIGHT = ALBEDO * vec3(0.48, 0.19, 0.08);
 	EMISSION = ALBEDO * vec3(0.088, 0.029, 0.015) * rim;

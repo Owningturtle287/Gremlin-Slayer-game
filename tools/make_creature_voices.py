@@ -251,39 +251,65 @@ for jumping, pair in [(True, ("leap_howl", "leap_roar")), (False, ("swipe_bark",
     for variation, filename in enumerate(pair):
         attack(filename, jumping, variation)
 
+
+# Give the reaction bank its own random stream, independent of speech timing.
+RNG = np.random.default_rng(71913)
+
+
 def screech(name, length, pitch_knots, loudness, wobble, fatal=False):
-    """Pitch breaks, two beating folds and a breathy, tearing release."""
+    """Three independently breaking registers and a ragged breath release."""
     t = np.arange(round(length*SR))/SR
     u = t/length
+
     def curve(knots):
         return np.interp(u, np.linspace(0, 1, len(knots)), knots)
+
     body = curve(loudness)
-    gate = np.minimum(t/.013, 1) * np.minimum((length-t)/.034, 1)
-    flutter = np.sin(2*np.pi*np.cumsum(wobble + 2.8*irregular(t, 15))/SR)
-    f0 = curve(pitch_knots) * (1 + .048*flutter + .024*irregular(t, 53))
-    jaw = np.clip(body*.88 + .15*flutter, 0, 1)
-    shriek = throat(t, f0, jaw, .36)
-    snarl = throat(t, f0 * (.41+.04*irregular(t, 9)), 1-.63*jaw, .91)
-    # The upper fold slips in and out of sync as air pressure falls.
-    phase = np.cumsum(f0*(1.48+.06*flutter))/SR
-    whistle = np.sin(2*np.pi*phase + .54*np.sin(4*np.pi*phase))
-    air = norm(band(RNG.standard_normal(len(t)), 1150, 6500))
-    voice = (.72*shriek + (.55 if fatal else .36)*snarl + .29*whistle)
-    voice *= body * (1+.14*flutter)
-    voice += air*(.08*body + .16*np.exp(-t*39) + .10*np.sin(np.pi*u)**2)
+    gate = np.minimum(t/.0075, 1)*np.minimum((length-t)/.061, 1)
+    flutter = np.sin(tau*np.cumsum(wobble + 3*irregular(t, 19) - 4*u)/SR)
+    f0 = curve(pitch_knots)*(1 + .035*flutter + .029*irregular(t, 62))
+    jaw = np.clip(body*.82 + .17*flutter, 0, 1)
+    rasp = throat(t, f0, jaw, .43)
+    # An uneven subharmonic falls away from the top note into a chest rattle.
+    low = np.clip(.245*f0 + 42 + 24*irregular(t, 11), 88, 236)
+    growl = throat(t, low, 1-.72*jaw, .79)
+    # The narrow upper voice comes and goes with pressure. A bent partial
+    # peels away midway through the cry, then shudders back into register.
+    slip = .28*np.exp(-((u-.48)/.19)**2)
+    frequency = f0*(1.57+slip+.06*flutter) + 39*irregular(t,22)
+    phase = tau*np.cumsum(frequency)/SR
+    beating = tau*np.cumsum(frequency*(1.018 + .044*irregular(t,13)))/SR
+    split = np.sin(phase+.52*np.sin(2*phase))+.56*np.sin(beating)
+    split = norm(band(split,420,3900)) * (.57+.43*np.sin(np.pi*u))
+    rattle = np.sin(tau*np.cumsum(24+14*body+irregular(t,31)*5)/SR)
+    air = norm(band(RNG.standard_normal(len(t)), 1260, 9400))
+    hiss = .12*np.exp(-t*32)+.075*body+.19*np.exp(-((u-.79)/.185)**2)
+    voice = .72*rasp + (.72 if fatal else .43)*growl*(1.22-.51*body)
+    voice += .47*split*(.7+.3*flutter)
+    # Let the lower throat and escaping air continue briefly after a pitch break.
+    voice *= body*(.84+.23*flutter+.14*rattle)
+    voice += air*hiss*(.72+.28*rattle) + .14*growl*np.sin(np.pi*u)**2
+    if fatal:
+        voice += .28*growl*(.6+.4*rattle)*np.exp(-((u-.67)/.24)**2)
+    voice = band(voice,94,12200)
+    # Dynamic soft knee for the initial shriek, leaving space for the shutter.
+    voice /= np.maximum(1., (level(voice,19)/.52)**.55)
     bake("DEATH_CRIES" if fatal else "SCREECHES", name, voice*gate)
 
 
-# Each outline has a distinct onset, register, rhythm and release.
-screech("flash_yelp", .265, [250, 560, 477, 290, 186], [1, .93, .65, .33, 0], 19)
-screech("flash_split", .39, [316, 487, 237, 603, 437, 202], [.82, .96, .13, 1, .54, 0], 24)
-screech("flash_rip", .345, [189, 372, 630, 569, 359], [.62, .77, 1, .7, 0], 32)
-screech("flash_choke", .31, [513, 468, 212, 338, 137], [1, .95, .5, .77, 0], 15)
-screech("flash_shrill", .42, [247, 504, 441, 636, 373, 240], [.61, 1, .76, .95, .52, 0], 20)
-screech("flash_hiss", .29, [350, 483, 370, 203, 154], [.9, 1, .54, .21, 0], 34)
-screech("burn_wail", .85, [271, 556, 514, 591, 347, 308, 154], [.96, 1, .67, .94, .7, .29, 0], 14, True)
-screech("burn_break", .71, [359, 612, 404, 247, 533, 313, 132], [1, .84, .5, .18, .96, .53, 0], 21, True)
-screech("burn_rattle", .78, [212, 415, 525, 403, 254, 178, 106], [.68, .9, 1, .81, .6, .39, 0], 26, True)
+tau = 2*np.pi
+screech("flash_yelp", .405, [304,827,764,640,389,226], [.94,1,.87,.62,.18,0], 17)
+screech("flash_split", .57, [463,711,483,218,851,794,537,284], [.82,1,.63,.055,1,.82,.41,0], 24)
+screech("flash_rip", .462, [224,463,687,898,783,430,158], [.68,.91,1,.85,.81,.48,0], 31)
+screech("flash_choke", .43, [783,708,313,163,524,236,127], [.92,1,.64,.22,.79,.49,0], 13)
+screech("flash_shrill", .61, [438,658,816,762,885,807,620,385,206], [.67,.98,.76,.82,1,.53,.45,.21,0], 21)
+screech("flash_hiss", .505, [647,805,616,361,235,173], [.82,.97,.56,.19,.07,0], 29)
+screech("burn_wail", 1.25, [276,653,792,686,823,718,511,460,315,207,130],
+        [.86,1,.79,.81,.95,.72,.47,.56,.21,.14,0], 12, True)
+screech("burn_break", 1.06, [385,797,663,462,213,629,709,370,225,121],
+        [.96,1,.91,.49,.14,.85,.71,.43,.24,0], 19, True)
+screech("burn_rattle", 1.13, [209,438,694,728,462,317,238,297,182,95],
+        [.72,.93,1,.91,.75,.58,.26,.44,.24,0], 27, True)
 
 lines = ["# Generated by tools/make_creature_voices.py", "extends RefCounted", ""]
 tracks = ["const KEYS := {"]

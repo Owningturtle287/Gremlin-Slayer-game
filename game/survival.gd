@@ -8,15 +8,9 @@ const PROFILE = preload("res://game/flash_profile.gd")
 const GREMLIN = preload("res://game/gremlin.gd")
 const SAVIOR = preload("res://game/savior.gd")
 const GOAL := 100
-const OPENING := Vector3(0.0, 0.0, -10.8)
-const ENTRIES := [
-	Vector3(-1.1, 0, 4.2), Vector3(1.1, 0, 4.2),
-	Vector3(-1.4, 0, -9.9), Vector3(1.4, 0, -9.9),
-	Vector3(-8.6, 0, -16.4), Vector3(8.6, 0, -16.4),
-	Vector3(-1.0, 0, -19.9), Vector3(1.0, 0, -19.9),
-	Vector3(-1.0, 0, -4.7), Vector3(1.0, 0, -4.7)
-]
+const DUCT = preload("res://game/duct.gd")
 
+var busy: Array[DUCT] = []
 var mission: SAVIOR
 var player: CharacterBody3D
 var station: Node3D
@@ -42,12 +36,21 @@ func begin(subject: CharacterBody3D, level: Node3D, gain: float, rescue := false
 		mission = SAVIOR.new()
 		add_child(mission)
 		mission.refresh(player.global_position, station.paths)
-	spawn(OPENING)
+	spawn(station.ducts.front())
 	until_spawn = interval()
+
+
+func _exit_tree() -> void:
+	for vent in busy:
+		if is_instance_valid(vent):
+			vent.reset()
+	busy.clear()
 
 
 func set_active(enabled: bool) -> void:
 	active = enabled and not over
+	for vent in busy:
+		vent.sound.stream_paused = not active
 	for enemy in living:
 		enemy.set_active(active)
 	for enemy in dying:
@@ -60,16 +63,21 @@ func interval() -> float:
 	return lerpf(3.6, 0.52, float(kills) / GOAL)
 
 
-func spawn(point: Vector3) -> void:
+func spawn(vent: DUCT) -> void:
+	if vent.timer < DUCT.RESET:
+		return
+	vent.reserve(rng.randf_range(.96, 1.04))
+	busy.append(vent)
 	var enemy := GREMLIN.new()
 	enemy.observer = player
 	enemy.station = station
 	enemy.pack = living
 	enemy.intercept = mission != null
 	var pressure := (0.62 if mission.carried else 0.32) if mission else float(kills) / GOAL
-	enemy.configure(point, rng.randi(), rng.randf_range(0.65, 0.71), pressure)
+	enemy.configure(vent.landing, rng.randi(), rng.randf_range(0.65, 0.71), pressure)
 	add_child(enemy)
 	enemy.set_volume(volume)
+	enemy.enter_duct(vent)
 	enemy.strike.connect(take_hit.bind(enemy))
 	living.append(enemy)
 	enemy.set_active(active)
@@ -77,12 +85,12 @@ func spawn(point: Vector3) -> void:
 
 func choose_entry() -> void:
 	var best := -INF
-	var selected := Vector3.ZERO
-	var points: Array = ENTRIES
-	if mission or player.position.z < -18.0:
-		points = ENTRIES + station.facility.entries
+	var selected: DUCT
 	var intercept := mission != null and rng.randf() < 0.8
-	for point: Vector3 in points:
+	for vent: DUCT in station.ducts:
+		if vent.timer < DUCT.RESET:
+			continue
+		var point := vent.landing
 		var distance := point.distance_to(player.global_position)
 		if distance < 7.0 or distance > 23.0 or not station.paths.walkable(point):
 			continue
@@ -101,8 +109,8 @@ func choose_entry() -> void:
 					score += mission.intercept_score(point)
 			if score > best:
 				best = score
-				selected = point
-	if best > -INF:
+				selected = vent
+	if selected:
 		spawn(selected)
 		until_spawn = interval()
 	else:
@@ -116,6 +124,11 @@ func _physics_process(delta: float) -> void:
 			dying.remove_at(i)
 	if not active:
 		return
+	for i in range(busy.size()-1, -1, -1):
+		var vent := busy[i]
+		vent.advance(delta, volume)
+		if vent.timer >= DUCT.RESET:
+			busy.remove_at(i)
 	grace = maxf(0.0, grace - delta)
 	for shot in pending:
 		resolve(shot)
@@ -154,7 +167,8 @@ func frame_shot(eye: Transform3D, lens: Transform3D, _tracking: Node3D) -> void:
 	var camera: Camera3D = rig.sensor if aimed else player.camera
 	var profile := PROFILE.new(lens if aimed else eye, camera.fov, aimed, rig.sight_shift)
 	for enemy in living:
-		profile.sample(enemy)
+		if enemy.exposed():
+			profile.sample(enemy)
 	pending.append({"origin": eye.origin, "lens": lens.origin, "targets": profile.targets})
 
 

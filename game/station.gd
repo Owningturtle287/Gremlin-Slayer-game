@@ -1,5 +1,7 @@
 extends Node3D
 
+const DUCT = preload("res://game/duct.gd")
+const PLAN = preload("res://game/facility.gd")
 const BOUNCE = preload("res://art/station_bounce.png")
 const FINISH = preload("res://game/station_surface.gdshader")
 const STATION_ATMOSPHERE = preload("res://game/station_atmosphere.gd")
@@ -38,7 +40,8 @@ var budget_delay := 0.0
 var static_parts := 0
 var batch_count := 0
 var bounce_gain := 1.0
-var facility = preload("res://game/facility.gd").new()
+var facility = PLAN.new()
+var ducts: Array[DUCT] = []
 var section := -1
 var paths = preload("res://game/station_paths.gd").new()
 
@@ -60,11 +63,41 @@ func _ready() -> void:
 	build_crossroads()
 	facility.build(self)
 	commit_station()
+	build_ducts()
 	build_inspection_carriage()
 	atmosphere = STATION_ATMOSPHERE.new()
 	add_child(atmosphere)
 	add_reflections(Vector3(0, 1.57, -2.9), Vector3(7.2, 3.60, 16.1))
 	add_reflections(Vector3(0, 1.57, -16.1), Vector3(19.1, 3.60, 9.7))
+
+
+func vent(anchor: Vector3, normal := Vector3.DOWN) -> void:
+	var duct := DUCT.new()
+	duct.mount(anchor, normal)
+	ducts.append(duct)
+	add_child(duct)
+
+
+func build_ducts() -> void:
+	# First mouth is visible from the entry lock, beyond the checkpoint.
+	vent(Vector3(0,3.69,-10.8))
+	vent(Vector3(0,3.69,2.33))
+	vent(Vector3(0,3.69,-2.47))
+	vent(Vector3(3.53,2.46,-1.89), Vector3.LEFT)
+	vent(Vector3(-3.53,2.46,-9.96), Vector3.RIGHT)
+	vent(Vector3(-9.53,2.52,-13.53), Vector3.RIGHT)
+	vent(Vector3(9.53,2.52,-13.53), Vector3.LEFT)
+	vent(Vector3(0,3.69,-16.15))
+	vent(Vector3(-1.45,3.69,-19.58))
+	for row in PLAN.ROOMS.size():
+		for col in range(-1, 2):
+			if PLAN.ROOMS[row][col+1].is_empty():
+				continue
+			var center := PLAN.center(col, row)
+			vent(center + Vector3(0,3.69,1.45 if (col+row)%2 == 0 else -1.45))
+			if col != 0 or row == 4:
+				var side := -1 if col <= 0 else 1
+				vent(center + Vector3(side*7.87,2.52,0), Vector3.LEFT*side)
 
 
 func _process(delta: float) -> void:

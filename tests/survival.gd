@@ -44,6 +44,8 @@ func run() -> void:
 		await physics_frame
 	check(first.position == original and session.until_spawn == spawn_left, "pause freezes the hunt and spawn clock")
 	game.resume()
+	for frame in 80:
+		await physics_frame
 	var eye: Transform3D = game.player.camera.global_transform
 	session.frame_shot(eye.looking_at(eye.origin + Vector3.RIGHT), eye, null)
 	await physics_frame
@@ -100,6 +102,8 @@ func run() -> void:
 		var best := INF
 		var origin: Vector3 = player.camera.global_position
 		for enemy in session.living:
+			if not enemy.exposed():
+				continue
 			var distance := origin.distance_to(enemy.focus.global_position)
 			if distance < best and distance < 23 and session.clear_line(origin, enemy.focus.global_position):
 				target = enemy

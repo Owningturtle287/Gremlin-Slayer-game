@@ -62,7 +62,7 @@ func run() -> void:
 	expect(game.round_state.living.size() == 1, "one gremlin spawns in mobile mode")
 	var first_gremlin: Node3D = game.round_state.living[0]
 	expect(first_gremlin.global_position.distance_to(game.player.global_position) > 12.0, "the opening spawn is distant")
-	expect(first_gremlin.focus.global_position.y < 1.10, "the gremlin is well below standing eye height")
+	expect(first_gremlin.duct == game.station.ducts.front() and not first_gremlin.exposed(), "the gremlin starts hidden in the overhead duct")
 	expect(first_gremlin.observer == game.player and first_gremlin.legs.size() == 2, "the deployed gremlin uses the articulated model and watches the player")
 	var player: Node = game.player
 	var spawn: Vector3 = player.global_position
@@ -115,9 +115,10 @@ func run() -> void:
 	expect(player.global_position.z < before.z - 0.9 and player.is_on_floor(), "desktop movement follows the 3D floor")
 	var equipment: Node3D = player.equipment
 	equipment.set_aim(true)
-	await create_timer(0.56).timeout
+	await create_timer(0.78).timeout
 	expect(equipment.aiming and is_instance_valid(equipment.focus_target), "aim tracks a moving subject")
 	var gremlin: Node3D = game.round_state.living[0]
+	expect(gremlin.focus.global_position.y < 1.10 and gremlin.exposed(), "the gremlin lands well below eye height")
 	var gremlin_spawn: Vector3 = gremlin.global_position
 	gremlin.set_physics_process(false)
 	gremlin.call_delay = 0.0

@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode cull_disabled;
 uniform sampler2D turbulence : filter_linear_mipmap, repeat_enable;
 uniform float elapsed;
+uniform vec2 offset;
+uniform float burn_start;
 varying vec3 local_point;
 
 void vertex() {
@@ -11,9 +13,9 @@ void vertex() {
 void fragment() {
 	// Bind the burn to the sculpt so patches travel with the falling limbs.
 	vec2 p = (local_point.xy + local_point.z * vec2(0.67, -0.86)) * 1.94;
-	vec3 n = texture(turbulence, p).rgb;
+	vec3 n = texture(turbulence, p + offset).rgb;
 	float grain = dot(n, vec3(0.58, 0.28, 0.14));
-	float front = smoothstep(0.59, 1.78, elapsed) * 1.32 - 0.16;
+	float front = smoothstep(burn_start, 1.78, elapsed) * 1.32 - 0.16;
 	float edge = grain - front;
 	if (edge < 0.0) {
 		discard;

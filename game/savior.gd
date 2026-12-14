@@ -5,6 +5,8 @@ const BUNDLE = preload("res://game/swaddle.gd")
 const REACH := 1.85
 
 var carried := false
+var lift_time := 0.0
+var sling_drop := 0.0
 var baby: Node3D
 var route := PackedVector2Array()
 var distance := 0.0
@@ -69,7 +71,7 @@ func tick(session: Node, delta: float) -> bool:
 			for mesh: MeshInstance3D in baby.get_children():
 				mesh.layers = 2
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			sling(player)
+			sling(player, delta)
 			objective.position = PLAN.ENTRY
 			beacon.light_color = Color("#80f5d5")
 			ring.albedo_color = beacon.light_color
@@ -79,7 +81,7 @@ func tick(session: Node, delta: float) -> bool:
 			last_position = Vector3.INF
 			next_route = 0.0
 	else:
-		sling(player)
+		sling(player, delta)
 		if here.distance_to(PLAN.ENTRY) <= 1.43:
 			return true
 	next_route -= delta
@@ -88,9 +90,15 @@ func tick(session: Node, delta: float) -> bool:
 	return false
 
 
-func sling(player: Node) -> void:
+func sling(player: Node, delta: float) -> void:
 	var lower: float = maxf(player.equipment.prop.aim_blend, float(player.equipment.reloading))
-	baby.position = Vector3(-.256, -.248 - lower*.24 + .003*sin(clock*3.7), -.47)
+	lift_time += delta
+	sling_drop = lerpf(sling_drop, lower, 1.0 - exp(-18.0 * delta))
+	var lift := 1.0 - smoothstep(.0,.46,lift_time)
+	var sway: float = sin(player.gait * PI) * player.foot_weight * player.motion
+	baby.rotation.z = .29 - .16*lift + .018*sway
+	baby.position = Vector3(-.256 + .006*sway, -.238 - sling_drop*.24 - .15*lift
+		+ .003*sin(clock*3.7), -.47 - .035*lift)
 
 
 func refresh(here: Vector3, paths: RefCounted) -> void:

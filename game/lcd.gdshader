@@ -9,6 +9,7 @@ uniform float ring;
 uniform float dots;
 uniform float corner;
 uniform float confirmation;
+uniform float snap = 0.0;
 uniform float focus_lock = 0.0;
 uniform float aim = 0.0;
 uniform float capture_phase = 1.0;
@@ -22,7 +23,7 @@ float sight(vec2 offset) {
 	float hi = max(p.x, p.y);
 	float lo = min(p.x, p.y);
 	float crosshair = max(hi - plus_size, lo - stroke);
-	float bracket = max(max(abs(hi - 1.0) - stroke, 1.0 - corner - lo), lo - 1.0);
+	float bracket = max(max(abs(hi - 1.0) - stroke, 1.0 - corner + 0.21 * snap - lo), lo - 1.0);
 	float angle = atan(p.y, max(p.x, 0.000001));
 	float step_size = TAU / dots;
 	float a = round(angle / step_size) * step_size;
@@ -75,6 +76,8 @@ void fragment() {
 	vec3 marker = mix(vec3(0.94, 0.97, 0.94), vec3(0.50, 1.0, 0.74), focus_lock);
 	marker = mix(marker, vec3(1.0, 0.45, 0.12), confirmation);
 	vec3 image = mix(live_view * (1.0 - 0.80 * shadow), marker, guides);
+	float echo = abs(length(p) - mix(0.85, ring, snap));
+	image = mix(image, vec3(0.58, 0.91, 1.0), aim * snap * 0.78 * (1.0 - smoothstep(0.0, aa * 2.5, echo)));
 	float card_plate = step(0.64, UV.x) * step(0.828, UV.y) * step(UV.x, 0.994) * step(UV.y, 0.99);
 	image = mix(image, vec3(0.010, 0.022, 0.025), card_plate * 0.92);
 	// A small recording bar moves with each exposure. The foreground

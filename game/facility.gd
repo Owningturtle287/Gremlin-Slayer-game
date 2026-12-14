@@ -10,6 +10,9 @@ const ROOMS := [
 	["", "NURSERY", ""],
 ]
 const GATES := [[-1, 1], [0], [-1, 1], [0], []]
+# Actual portal locations are shared by the walls, signs and floor plan.
+const CROSS_OFFSETS := [[-1.7, 1.25], [1.9, -.85], [-.8, 1.85], [1.35, -1.6]]
+const NORTH_OFFSETS := [[-1.5, 0, 1.15], [0, 2.15, 0], [1.75, 0, -1.9], [0, -1.45, 0]]
 const COT := Vector3(0.0, 0.0, -89.45)
 const PICKUP := Vector3(0.0, 0.0, -88.18)
 const ENTRY := Vector3(0.0, 0.0, 3.15)
@@ -23,6 +26,14 @@ var entries: Array[Vector3] = []
 
 static func center(col: int, row: int) -> Vector3:
 	return Vector3(col * WIDTH, 0, -28 - row * DEPTH)
+
+
+static func cross_portal(row: int, col: int) -> Vector3:
+	return center(col, row) + Vector3(8, 0, CROSS_OFFSETS[row][col + 1])
+
+
+static func north_portal(row: int, col: int) -> Vector3:
+	return center(col, row) + Vector3(NORTH_OFFSETS[row][col + 1], 0, -7)
 
 
 static func room(pos: Vector3) -> String:
@@ -48,28 +59,29 @@ func build(level: Node3D) -> void:
 			# Each shared wall and doorway is built exactly once.
 			if row == 0 and col != 0:
 				wall(p+Vector3.BACK*7, 8, false, false)
-			wall(p+Vector3.FORWARD*7, 8, false, col in GATES[row])
+			wall(p+Vector3.FORWARD*7, 8, false, col in GATES[row], NORTH_OFFSETS[row][col+1] if col in GATES[row] else 0.0)
 			if col == -1 or row == 4:
 				wall(p+Vector3.LEFT*8, 7, true, false)
-			wall(p+Vector3.RIGHT*8, 7, true, col != 1 and row < 4)
+			var passage := col < 1 and row < 4
+			wall(p+Vector3.RIGHT*8, 7, true, passage, CROSS_OFFSETS[row][col+1] if passage else 0.0)
 			if col in GATES[row]:
-				signboard(p+Vector3.FORWARD*7, 0.0, ROOMS[row+1][col+1], name)
+				signboard(north_portal(row,col), 0.0, ROOMS[row+1][col+1], name)
 			if col < 1 and row < 4:
-				signboard(p+Vector3.RIGHT*8, -PI/2, ROOMS[row][col+2], name)
+				signboard(cross_portal(row,col), -PI/2, ROOMS[row][col+2], name)
 			interior(p, row, col, name)
 			for offset in [Vector3(-6.45,0,0),Vector3(6.45,0,0),Vector3(0,0,4.95),Vector3(0,0,-4.95)]:
-				if row != 4 or offset.z >= 0:
+				if (row != 4 or offset.z >= 0) and station.paths.walkable(p + offset):
 					entries.append(p + offset)
 	station.section = -1
 	station = null
 
 
-func wall(p: Vector3, half: float, along_z: bool, opening: bool) -> void:
+func wall(p: Vector3, half: float, along_z: bool, opening: bool, shift := 0.0) -> void:
 	var axis := Vector3.BACK if along_z else Vector3.RIGHT
 	var inset := DOOR if opening else 0.0
 	for side in [-1.0,1.0]:
-		var middle: Vector3 = p + axis * side * (half+inset)*.5
-		var length := half-inset
+		var middle: Vector3 = p + axis * (shift + side * (half+inset))*.5
+		var length: float = half-inset-side*shift
 		var size := Vector3(.23,3.7,length) if along_z else Vector3(length,3.7,.23)
 		station.box(middle+Vector3.UP*1.85, size, station.wall, true)
 		size += Vector3(.042,0,0) if along_z else Vector3(0,0,.042)
@@ -80,7 +92,7 @@ func wall(p: Vector3, half: float, along_z: bool, opening: bool) -> void:
 		size.y = .195
 		station.box(middle+Vector3.UP*.1, size, station.black)
 	if opening:
-		frame(p, along_z)
+		frame(p + axis*shift, along_z)
 
 
 func frame(p: Vector3, along_z: bool) -> void:
@@ -138,27 +150,86 @@ func interior(p: Vector3, row: int, col: int, name: String) -> void:
 		for end in [-1.0,1.0]:
 			var bay := p+Vector3(side*4.5,0,end*3.8)
 			match name:
+				"RECEPTION":
+					if end > 0:
+						benches(bay, side)
+					else:
+						console_desk(bay + Vector3(-side*1.12,0,.83),side,false)
+				"ISOLATION":
+					if end < 0:
+						bed(bay,side,false)
+						partition(bay + Vector3(0,0,1.28),3.35,1.95)
+					elif side < 0:
+						benches(bay, side)
+					else:
+						console_desk(bay,side,true)
 				"FREIGHT":
-					for j in 3:
+					if end < 0 and side > 0:
+						station.crate(bay, Vector3(2.42,1.91,1.56),-.24)
+						continue
+					for j in (2 if end > 0 and side < 0 else 3):
 						var at := bay+Vector3((j%2-.5)*1.48,0,(j/2-.5)*1.38)
 						station.crate(at,Vector3(1.32,1.14,1.15),.06*j)
 						if j == 0:
 							station.crate(at+Vector3.UP*1.14,Vector3(1.18,.76,1.03),-.14)
 				"PUMP HALL", "MAINTENANCE":
-					machine(bay, name == "PUMP HALL")
+					if side*end > 0 and name == "MAINTENANCE":
+						station.crate(bay+Vector3.LEFT*.45,Vector3(1.33,.86,1.6),.32)
+						station.crate(bay+Vector3(1.18,0,-.41),Vector3(1.15,1.28,.95),.08)
+					else:
+						machine(bay+Vector3(-side*.57,0,.28*end), name == "PUMP HALL")
 				"TRIAGE", "RECOVERY", "SURGERY":
-					bed(bay,side,name == "SURGERY")
+					if name == "TRIAGE" and end > 0:
+						if side < 0:
+							console_desk(bay,side,true)
+						else:
+							benches(bay,side)
+					elif name == "SURGERY" and side*end < 0:
+						racks(bay, "PHARMACY")
+					else:
+						bed(bay+Vector3(-side*.82,0,.47*end),side,name == "SURGERY")
+						if name == "RECOVERY":
+							partition(bay+Vector3(-side*.56,0,-end*1.13),3.34,1.67)
 				"ARCHIVES", "SWITCHGEAR", "PHARMACY":
-					racks(bay, name)
+					if name == "ARCHIVES" and end > 0 and side < 0:
+						console_desk(bay,side,false)
+					elif name == "PHARMACY" and end < 0 and side > 0:
+						console_desk(bay,side,true)
+					else:
+						racks(bay+Vector3(-side*(.77 if side*end < 0 else .0),0,0), name)
 				"NURSERY":
 					if end > 0:
 						bed(bay,side,false)
 					else:
 						racks(bay, "PHARMACY")
 				_:
-					console_desk(bay,side,medical)
+					if side*end > 0:
+						console_desk(bay+Vector3(-side*1.32,0,-end*1.1),side,medical)
+					else:
+						racks(bay,"SWITCHGEAR")
 	if row == 4:
 		bassinet()
+
+
+func benches(p: Vector3, side: float) -> void:
+	# Back-to-back moulded seats on a single rail.
+	station.box(p+Vector3.UP*.29,Vector3(2.73,.56,.75),station.black,true)
+	for i in 4:
+		var seat := p+Vector3((i-1.5)*.68,0,0)
+		station.box(seat+Vector3.UP*.56,Vector3(.62,.085,.72),station.stripe)
+		station.box(seat+Vector3(0,.882,side*.31),Vector3(.62,.59,.095),station.wall)
+		station.box(seat+Vector3(.31,.73,0),Vector3(.037,.074,.63),station.steel)
+
+
+func partition(p: Vector3, width: float, height: float) -> void:
+	var top := Vector3.UP*height
+	station.box(p+top*.5,Vector3(width,height,.12),station.stripe,true)
+	for side in [-1.0,1.0]:
+		var post: Vector3 = p+Vector3.RIGHT*(side*width*.5)
+		station.pipe(post,post+top+.04*Vector3.UP,.048,station.bolt)
+		station.box(post+Vector3.UP*.06,Vector3(.12,.12,.66),station.black)
+	station.box(p+top,Vector3(width,.06,.15),station.bolt)
+	station.box(p+top*.81,Vector3(width,.064,.134),station.ochre)
 
 
 func machine(p: Vector3, tanks: bool) -> void:

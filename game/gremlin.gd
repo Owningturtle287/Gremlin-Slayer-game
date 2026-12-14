@@ -3,6 +3,7 @@ extends CharacterBody3D
 signal strike(damage: int)
 
 enum State { HUNT, COIL, STRIKE, RECOVER, FALL }
+enum Fall { ARCH, BUCKLE, SPIN }
 enum Pace { PROWL, LOPE, RUSH }
 enum Move { CLOSE, CUT, CHECK, BURST }
 const FALL_TIME := 2.56
@@ -97,6 +98,12 @@ var death_time := 0.0
 var fall_origin := Vector3.ZERO
 var fall_side := 1.0
 var fall_drift := Vector3.ZERO
+var fall_style := Fall.ARCH
+var impact_time := .37
+var fall_turn := 0.0
+var fall_roll := 0.0
+var landed := false
+var last_step: PackedVector3Array = PackedVector3Array()
 var path_delay := 0.0
 var waypoint := Vector3.ZERO
 var run_speed := 1.0
@@ -274,11 +281,15 @@ func set_active(enabled: bool) -> void:
 	set_physics_process(enabled)
 	voice.stream_paused = not enabled
 	claws.stream_paused = not enabled
+	if effects and effects.thud:
+		effects.thud.stream_paused = not enabled
 
 
 func set_volume(level: float) -> void:
 	var gain := linear_to_db(maxf(level, 0.0001))
 	voice_gain = gain - 5.5
+	if effects and effects.thud:
+		effects.thud.volume_db = voice_gain - 4.0
 	voice.volume_db = voice_gain - 7.0 * occlusion
 	claws.volume_db = gain - (6.0 if state == State.FALL else 19.0)
 
@@ -346,6 +357,7 @@ func receive_flash(damage: float, point: Vector3) -> bool:
 	health = maxf(0.0, health - damage)
 	ensure_effects()
 	effects.hit(point, damage)
+	hit_side = signf(to_local(point).x)
 	if health <= 0.0:
 		collapse()
 		return true
@@ -354,7 +366,6 @@ func receive_flash(damage: float, point: Vector3) -> bool:
 	if cry_time <= 0.0:
 		screech(false)
 	# Briefly recoil without resetting the strike clock or steering the lunge.
-	hit_side = signf(to_local(point).x)
 	hit_reaction = clampf(damage / 100.0, 0.15, 1.0)
 	blink = 0.13
 	return false
@@ -364,14 +375,33 @@ func collapse() -> void:
 	if state == State.FALL:
 		return
 	health = 0.0
+	var lunging := state == State.STRIKE and leap
 	state = State.FALL
+	fall_origin = pelvis.position
+	for leg in legs:
+		last_step.append(to_local(leg.foot.global_position))
+	fall_side = -hit_side if absf(hit_side) > .01 else lead
+	fall_style = random.randi_range(Fall.ARCH, Fall.SPIN)
+	if lunging and random.randf() < .65:
+		fall_style = Fall.BUCKLE
+	impact_time = random.randf_range(.325,.395)
+	fall_turn = fall_side * random.randf_range(.09,.44)
+	fall_roll = random.randf_range(.10,.31) * fall_side
+	var forward := 1.0 if fall_style == Fall.BUCKLE else -1.0
+	if fall_style == Fall.SPIN:
+		fall_turn = fall_side * random.randf_range(1.17,1.93)
+		fall_roll *= 1.65
+	# Favor a clear patch of floor, carrying the last stride into the slide.
+	var travel := (global_basis.inverse() * velocity).limit_length(5.0) * .061
+	for adjustment in [0.0, PI*.5, -PI*.5, PI]:
+		var angle: float = fall_turn + adjustment
+		var axis := Vector3(sin(angle),0,cos(angle)) * forward
+		if station.paths.clear_to(position, to_global(axis * 1.07 + travel)):
+			fall_turn = wrapf(angle,-PI,PI)
+			fall_drift = travel + axis * random.randf_range(.19,.36)
+			break
 	ensure_effects()
 	effects.ignite(self, observer.equipment.reduced_flash)
-	fall_origin = pelvis.position
-	fall_side = lead if absf(turn_lean) < 0.2 else signf(turn_lean)
-	# Carry some of the last stride into the reaction without moving the hull.
-	fall_drift = (global_basis.inverse() * velocity).limit_length(5.0) * 0.055
-	fall_drift += Vector3(fall_side * 0.105, 0.0, -0.19)
 	focus.remove_from_group("photo_focus_targets")
 	screech(true)
 	claws.stop()
@@ -390,32 +420,62 @@ func update_fall(delta: float) -> void:
 	if death_time >= 1.78:
 		model.hide()
 		return
-	if death_time > 0.94:
+	if death_time > 1.10:
 		return
-	var drop := smoothstep(0.03, 0.39, death_time)
-	var impact := sin(PI * smoothstep(0.32, 0.47, death_time))
-	var flinch := sin(PI * smoothstep(0.0, 0.26, death_time))
-	var blend := 1.0 - exp(-15.0 * delta)
-	pelvis.position = fall_origin + fall_drift * smoothstep(0.0, 0.42, death_time)
-	pelvis.position.y = lerpf(fall_origin.y, 0.145, drop) + 0.054 * flinch + 0.028 * impact
-	pelvis.rotation.x = -1.47 * drop - 0.13 * flinch + 0.11 * impact
-	pelvis.rotation.z = lerpf(pelvis.rotation.z, fall_side * 0.47 * drop, blend)
-	chest.rotation = chest.rotation.lerp(Vector3(0.03 - 0.33 * flinch, fall_side * 0.25, 0.0), blend)
-	head.rotation = head.rotation.lerp(Vector3(0.14 - 0.39 * flinch + 0.19 * impact, fall_side * 0.31, 0.0), blend)
-	jaw.rotation.x = lerpf(jaw.rotation.x, 0.06 + 0.36 * flinch + 0.28 * mouth_opening(), blend)
+	var t := death_time / impact_time
+	var forward := fall_style == Fall.BUCKLE
+	var spinning := fall_style == Fall.SPIN
+	var strength := 1.0 if spinning else .68
+	var bend := smoothstep(.05, .66 if forward else 1.0, t)
+	var tip := smoothstep(.33 if forward else .11, 1.0, t)
+	var shock := sin(PI * smoothstep(.0,.65,t))
+	var bounce := sin(PI * smoothstep(1.0,1.36,t))
+	var shudder := sin(42.0*death_time) * (1.0-smoothstep(.96,2.1,t))
+	var response := 1.0 - exp(-21.0 * delta)
+	var sign_x := 1.0 if forward else -1.0
+	pelvis.position = fall_origin + fall_drift * smoothstep(.0, 1.39, t)
+	var rest := .203 if forward else (.177 if spinning else .154)
+	pelvis.position.y = lerpf(fall_origin.y,rest,bend) + .063*bounce
+	if fall_style == Fall.ARCH:
+		pelvis.position.y += .146*shock
+	pelvis.rotation.x = sign_x * (1.46*tip - .145*bounce) - .17*shock
+	pelvis.rotation.y = fall_turn * smoothstep(.0,1.17,t)
+	pelvis.rotation.z = fall_roll*tip + fall_side*(.37 if spinning else .10)*shock
+	chest.rotation = chest.rotation.lerp(Vector3((.72 if forward else -.45)*shock - .065*tip,
+		fall_side*strength*(.65*shock + .14), .05*shudder), response)
+	head.rotation = head.rotation.lerp(Vector3(-.48*shock+.17*bounce,
+		fall_side*(.37 + .28*tip), -.12*shudder), response)
+	jaw.rotation.x = lerpf(jaw.rotation.x,.04+.42*shock+.33*mouth_opening(),response)
 	for i in legs.size():
 		var side := legs[i].side
-		var trailing := 1.0 if side == fall_side else 0.47
-		var kick := trailing * (flinch + 0.48 * impact)
-		eyes[i].scale.y = maxf(0.07, eyes[i].scale.y - delta * 8.0)
-		pose_ear(i, delta, 0.30, -0.24 - 0.20 * flinch + 0.23 * impact, 0.88, 0.0)
+		var trailing := 1.0 if side == fall_side else .37
+		var kick := trailing * (shock + .61*bounce + .09*shudder)
+		eyes[i].scale.y = maxf(.07,eyes[i].scale.y-delta*8.0)
+		pose_ear(i,delta,.30,-.24-.24*shock+.35*bounce,.88,0.0)
+		var spread := .68 + kick if not forward else .24+.42*kick
+		var reach := -.24 - kick if not forward else .14 - .96*shock
+		if spinning:
+			spread = .36 + trailing*(.78 + .78*shock)
 		arms[i].quaternion = arms[i].quaternion.slerp(Quaternion.from_euler(
-			Vector3(0.07 - kick, side * 0.22, side * (0.69 + kick))), blend)
+			Vector3(reach,side*.22,side*spread)), response)
 		forearms[i].quaternion = forearms[i].quaternion.slerp(Quaternion.from_euler(
-			Vector3(0.43 - 0.75 * kick, -side * 0.19, 0.0)), blend)
-		hands[i].quaternion = hands[i].quaternion.slerp(Quaternion.IDENTITY, blend)
-		legs[i].thigh.rotation.x = lerp_angle(legs[i].thigh.rotation.x, -0.05 - 0.66 * kick, blend)
-		legs[i].shin.rotation.x = lerp_angle(legs[i].shin.rotation.x, 0.17 + 0.5 * kick, blend)
+			Vector3((.37 if forward else .19)-.78*kick, -side*.19,0)), response)
+		hands[i].quaternion = hands[i].quaternion.slerp(Quaternion.from_euler(
+			Vector3(.36*shudder,side*.18,side*kick*.4)),response)
+		# Slide the trailing ankle out from under the pelvis, preserving the
+		# last planted foot at the start. Solve in the plane of this fall.
+		var facing := Basis(Vector3.UP, fall_turn)
+		var end := facing * Vector3(side*.22, .10, -sign_x*(.45 - .10*trailing))
+		end += Vector3(pelvis.position.x,0,pelvis.position.z)
+		var ankle := last_step[i].lerp(end, smoothstep(.07,.97+.18*trailing,t))
+		ankle.y = maxf(.09,ankle.y) + .13*kick
+		var knee := facing * Vector3(side*.7,.18 if forward else .94,1.0)
+		solve_chain(legs[i].thigh,legs[i].shin,legs[i].foot,to_global(ankle),knee)
+		var foot_pose := global_basis.orthonormalized() * facing * Basis(Vector3.UP,side*.47)
+		legs[i].foot.basis = legs[i].shin.global_basis.orthonormalized().inverse() * foot_pose
+	if not landed and t >= 1.0:
+		landed = true
+		effects.impact(chest.global_position, self)
 
 
 func choose_move(distance: float) -> void:

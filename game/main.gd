@@ -89,6 +89,7 @@ func _process(delta: float) -> void:
 	elif screen == "game" and is_instance_valid(player):
 		player.move_stick = interface.move_stick.value
 		player.look_stick = interface.look_stick.value
+		interface.minimap.track(round_state, delta)
 		interface.update_gameplay(player.heading, player.equipment, prefs.fps == 1)
 		interface.update_survival(round_state.health, round_state.kills, rescue)
 		if rescue:
@@ -248,6 +249,8 @@ func deploy() -> void:
 	round_state.hurt.connect(on_hurt)
 	player.equipment.sight_changed.connect(interface.reticle.refresh)
 	round_state.eliminated.connect(interface.confirm_kill)
+	if not interface.minimap.sheet:
+		interface.minimap.build(station.paths)
 	interface.reset_survival()
 	apply_preferences()
 	player.camera.make_current()

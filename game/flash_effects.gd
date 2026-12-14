@@ -4,7 +4,7 @@ extends MultiMeshInstance3D
 # are written by the CPU. Their world-space motion runs in the vertex shader.
 const PLUME = preload("res://art/creatures/plume.png")
 const CAPACITY := 144
-enum Kind { SMOKE, FIRE, ASH }
+enum Kind { SMOKE, FIRE, ASH, SPARK }
 
 var random := RandomNumberGenerator.new()
 var clock := 0.0
@@ -12,8 +12,10 @@ var index := 0
 var plume := ShaderMaterial.new()
 var burn: ShaderMaterial
 var light: OmniLight3D
+var thud: AudioStreamPlayer3D
 var burst := 0.0
 var silence := 0.0
+var gust := 0.0
 var regions: Array[Node3D] = []
 
 
@@ -56,6 +58,10 @@ func ignite(subject: CharacterBody3D, reduced: bool) -> void:
 	burn = ShaderMaterial.new()
 	burn.shader = preload("res://game/char.gdshader")
 	burn.set_shader_parameter("turbulence", PLUME)
+	burn.set_shader_parameter("offset", Vector2(random.randf(), random.randf()))
+	burn.set_shader_parameter("burn_start",random.randf_range(.43,.74))
+	gust = random.randf_range(-.32,.32)
+	plume.set_shader_parameter("gust", gust)
 	for mesh: MeshInstance3D in subject.model.find_children("*", "MeshInstance3D", true, false):
 		mesh.material_override = burn
 	regions = [subject.focus, subject.pelvis, subject.chest, subject.arms[0], subject.arms[1],
@@ -68,6 +74,27 @@ func ignite(subject: CharacterBody3D, reduced: bool) -> void:
 		light.light_energy = 0.0
 		add_child(light)
 	burst = 0.05
+	for i in 12:
+		emit_at(subject.chest.global_position,Kind.SPARK,random.randf_range(.31,.64))
+
+
+func impact(point: Vector3, subject: CharacterBody3D) -> void:
+	point.y = .042
+	for i in random.randi_range(14,22):
+		emit_at(point, Kind.SPARK, random.randf_range(.34,.69))
+	for i in 5:
+		emit_at(point, Kind.SMOKE, random.randf_range(.72,1.16))
+	if DisplayServer.get_name() != "headless":
+		thud = AudioStreamPlayer3D.new()
+		thud.stream = subject.CLAW_STEPS[random.randi_range(0,subject.CLAW_STEPS.size()-1)]
+		thud.bus = &"Station"
+		thud.unit_size = 4.0
+		thud.max_distance = 14.0
+		thud.pitch_scale = random.randf_range(.52,.67)
+		thud.volume_db = subject.voice_gain - 4.0
+		add_child(thud)
+		thud.global_position = point
+		thud.play()
 
 
 func advance(delta: float, subject: CharacterBody3D) -> void:

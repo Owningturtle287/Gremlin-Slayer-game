@@ -7,6 +7,7 @@ const FOCUS_TARGET = preload("res://game/focus_target.gd")
 const BOLD = preload("res://art/fonts/BarlowCondensed-Bold.ttf")
 const CONCRETE = preload("res://art/concrete.webp")
 const NORMAL = preload("res://art/concrete_normal.webp")
+const WEAR = preload("res://art/wear.webp")
 const STEEL = preload("res://art/steel.webp")
 const SPAWN = Vector3(0, 0.05, 3.15)
 
@@ -495,6 +496,17 @@ func commit_station() -> void:
 			finish.set_shader_parameter("base_roughness", source.roughness)
 			finish.set_shader_parameter("metalness", source.metallic)
 			finish.set_shader_parameter("concrete", source.normal_enabled)
+			finish.set_shader_parameter("wear_map", WEAR)
+			var style := 0
+			if source == floor_material:
+				style = 1
+			elif source == wall:
+				style = 2
+			elif source == stripe:
+				style = 3
+			elif source == ochre:
+				style = 4
+			finish.set_shader_parameter("style", style)
 			finishes[source] = finish
 			material = finish
 		for builder: SurfaceTool in batches[source].values():

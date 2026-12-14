@@ -1,17 +1,24 @@
 extends RefCounted
 
 # All distances are in half-squares. Both displays measure size by image height.
-const HIP_HALF := 0.085
+const HIP_HALF := 0.048
 const HIP_DROP := 0.06
-const LCD_HALF := 0.27
+const LCD_HALF := 0.23
 const PLUS := 0.080
 const STROKE := 0.008
 const RING := 0.392
-const DOTS := 56
+const DOTS := 48
 const CORNER := 0.44
 const TORSO := 1.0
 const HEAD := 1.5
 const LIMB := 0.5
+
+
+# Brackets pinch and a ring opens on each actual exposure. The animation
+# finishes before the next shot, even in continuous drive.
+static func snap(age: float, continuous: bool) -> float:
+	var t := clampf(age / (0.098 if continuous else 0.175), 0.0, 1.0)
+	return (1.0 - smoothstep(0.13, 1.0, t)) * (0.6 + 0.4 * smoothstep(0.0, 0.13, t))
 
 
 static func power(offset: Vector2) -> float:

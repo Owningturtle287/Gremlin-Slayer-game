@@ -40,6 +40,7 @@ var focused: Button
 var content: Label
 var tween: Tween
 var reticle: Control
+var minimap := preload("res://game/minimap.gd").new()
 var touch_buttons: Array[Button] = []
 var drive_button: Button
 var photo_view: TextureRect
@@ -288,6 +289,8 @@ func build_hud() -> void:
 	pointer.polygon = PackedVector2Array([Vector2(0,-11),Vector2(8,8),Vector2(0,4),Vector2(-8,8)])
 	objective.add_child(pointer)
 	pointer.position = Vector2(213,44)
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place(hud, minimap, Vector2(1,0), Vector2(-216,25), Vector2(180,158))
 	reticle = SIGHT.new()
 	reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(reticle)
@@ -342,6 +345,8 @@ func add_touch_button(parent: Control, words: String, action: String, anchor: Ve
 
 func show_gameplay(mobile: bool, show_fps: bool, rescue := false) -> void:
 	objective.visible = rescue
+	minimap.position.y = 85 if mobile else 25
+	minimap.cooldown = 0.0
 	remove_menu()
 	hud.show()
 	set_sticks(mobile)

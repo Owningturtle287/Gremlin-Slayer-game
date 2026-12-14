@@ -42,6 +42,8 @@ func steer(session: Node) -> void:
 	var nearest := 8.5
 	var target: Node3D
 	for enemy in session.living:
+		if not enemy.exposed():
+			continue
 		var point: Vector3 = enemy.focus.global_position
 		var distance := origin.distance_to(point)
 		if distance < nearest and session.clear_line(origin, point):
@@ -93,7 +95,8 @@ func run() -> void:
 	var building: Node = game.station
 	await physics_frame
 	check_doors(building)
-	for entry in building.facility.entries:
+	for vent in building.ducts:
+		var entry: Vector3 = vent.landing
 		check(building.paths.walkable(entry) and building.paths.route(PLAN.ENTRY, entry).size() > 1,
 			"no isolated spawns: " + str(entry))
 	game.handle_command("desktop")

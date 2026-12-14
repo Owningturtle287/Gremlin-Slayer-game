@@ -1,6 +1,6 @@
 # Gremlin Slayer
 
-**v0.9.1** · First-person survival horror in Relay Station 07.
+**v0.9.2** · First-person survival horror in Relay Station 07.
 
 [Play the published build](https://owningturtle287.github.io/Gremlin-Slayer-game/) · [Download builds from GitHub Actions](https://github.com/Owningturtle287/Gremlin-Slayer-game/actions/workflows/build.yml)
 
@@ -34,7 +34,7 @@ Both modes use the expanded station. Thirteen rooms beyond Relay Access connect 
 | Replace SD card | R | Reload, beside Shoot |
 | Pause | Esc | Pause |
 
-**Basic Survival 100.** One gremlin starts about 14 meters down the corridor. Raise the camera to steady your hands and aim through the LCD. The hip sight spans 9.6% of the screen height, drifts with your stride and trails quick turns. The centered sight on the raised LCD spans 46% of the panel height. The corner marks contract and a ring expands on each exposure. The plus stays on the optical axis. A short upward kick and alternating sideways movement affect follow-up shots. The plus gives full power, the dotted circle gives 75–99% and the area between the circle and square gives 1–74%. The flash misses outside the brackets. Power drops with distance from the plus.
+**Basic Survival 100.** The first gremlin drops from a ceiling vent about 14 meters down the corridor. Raise the camera to steady your hands and aim through the LCD. The hip sight spans 9.6% of the screen height, drifts with your stride and trails quick turns. The centered sight on the raised LCD spans 46% of the panel height. The corner marks contract and a ring expands on each exposure. The plus stays on the optical axis. A short upward kick and alternating sideways movement affect follow-up shots. The plus gives full power, the dotted circle gives 75–99% and the area between the circle and square gives 1–74%. The flash misses outside the brackets. Power drops with distance from the plus.
 
 Each gremlin has 300 hidden health. The flash hits the visible body part closest to the center of the sight, once per exposure. Walls and crates block the shot. Autofocus confirms tracking without changing damage.
 
@@ -45,6 +45,8 @@ Each gremlin has 300 hidden health. The flash hits the visible body part closest
 | Arm or leg | 50 | 6 |
 
 Smoke and a screech mark a hit. Keep shooting until the gremlin catches fire and falls. Embers cool into ash as the body disappears.
+
+In both modes, listen for metal rattling above you or along a wall. Each of the 31 vents has a pair of hinged grilles. Watch for a gremlin to crawl out and spring away from the wall or drop feet first from the ceiling. You can flash it as soon as its head clears the opening. It has to land before it can attack. A vent takes a few seconds to reset.
 
 Listen for calls from the side passages. Some gremlins stalk you upright. Others drop onto their hands and bound forward, dart sideways or hesitate before a rush. Watch the ears. They perk up during a listening pause and fold back as the shoulders bunch for an attack. Sidestep as the gremlin springs and shoot during recovery.
 
@@ -89,6 +91,7 @@ godot --headless --editor --import --quit
 godot --headless --script res://tests/smoke.gd
 godot --headless --fixed-fps 60 --script res://tests/flash_damage.gd
 godot --headless --fixed-fps 60 --script res://tests/gremlin_motion.gd
+godot --headless --fixed-fps 60 --script res://tests/ducts.gd
 godot --headless --fixed-fps 60 --script res://tests/survival.gd
 godot --headless --fixed-fps 60 --script res://tests/savior.gd
 ```
@@ -103,9 +106,9 @@ Run `python tools/make_plume_noise.py` with NumPy, SciPy and Pillow to rebuild t
 
 The game loads the player, camera and gremlin resources during the first deployment countdown and reuses them across rounds. Native builds use background loading. The web build loads these resources synchronously.
 
-The creature voice bank contains three cackles, six taunts, two variations each for leaps and swipes, six flash screeches and three death cries. Each 48 kHz clip has a matching 25 Hz jaw track. The dialogue generator uses a pronunciation guide for articulation and replaces the voiced sound with irregular throat pulses. Each phrase has its own pitch movements, catches and breaths. Rapid exposures let a screech play through until a lethal hit takes priority. The master bus adds 5 dB of gain with a limiter ceiling of −1 dB.
+The creature voice bank contains three short vent calls, three cackles, six taunts, two variations each for leaps and swipes, six flash screeches and three death cries. Each 48 kHz clip has a matching 25 Hz jaw track. The dialogue generator uses a pronunciation guide for articulation and replaces the voiced sound with irregular throat pulses. The laughs run together in quick, uneven bursts. Flash reactions layer a breathy hiss with two sliding squeals. All voices are synthesized offline. Rapid exposures let a screech play through until a lethal hit takes priority. The master bus adds 5 dB of gain with a limiter ceiling of −1 dB.
 
-Run `python tools/make_creature_voices.py MODEL_DIRECTORY` with kokoro-onnx, praat-parselmouth, NumPy, SciPy and FFmpeg to regenerate the voices and jaw tracks. The directory should contain `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` from the Kokoro ONNX model-files-v1.0 release. Only the rendered sounds and timing data ship in the game. `tools/make_ignition.py` generates the separate fire cue.
+Run `python tools/make_creature_voices.py MODEL_DIRECTORY` with kokoro-onnx, praat-parselmouth, NumPy, SciPy and FFmpeg to regenerate the voices and jaw tracks. The directory should contain `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` from the Kokoro ONNX model-files-v1.0 release. Only the rendered sounds and timing data ship in the game. `tools/make_ignition.py` generates the grille rattle, spring return, talon taps, landing, fall and ignition sounds.
 
 Run `python tools/make_station_score.py` with NumPy, SciPy and FFmpeg to rebuild the 48-second stereo loop and the three switch sounds. Keep looping enabled on `relay_after_hours.ogg` in the Godot importer. The Station bus applies the early reflections and room decay before the master limiter.
 

@@ -2,7 +2,7 @@ extends CharacterBody3D
 
 signal strike(damage: int)
 
-enum State { HUNT, COIL, STRIKE, RECOVER, FALL }
+enum State { HUNT, COIL, STRIKE, RECOVER, FALL, EMERGE }
 enum Fall { ARCH, BUCKLE, SPIN }
 enum Pace { PROWL, LOPE, RUSH }
 enum Move { CLOSE, CUT, CHECK, BURST }
@@ -10,6 +10,8 @@ const FALL_TIME := 2.56
 const FLASH_HEALTH := 300.0
 const EFFECTS = preload("res://game/flash_effects.gd")
 const VOICES = preload("res://game/voice_envelopes.gd")
+const DUCT = preload("res://game/duct.gd")
+const TOUCHDOWN = preload("res://art/audio/touchdown.ogg")
 const IGNITION = preload("res://art/creatures/ignition.ogg")
 
 const CREATURE_MODEL = preload("res://art/creatures/station_gremlin.glb")
@@ -17,9 +19,9 @@ const SURFACE = preload("res://game/gremlin_surface.gdshader")
 const BOUNCE = preload("res://art/station_bounce.png")
 const RELIEF = preload("res://art/creatures/hide_relief.webp")
 const CLAW_STEPS := [
-	preload("res://art/audio/concrete_02.ogg"),
-	preload("res://art/audio/concrete_04.ogg"),
-	preload("res://art/audio/concrete_05.ogg")
+	preload("res://art/audio/talon_01.ogg"),
+	preload("res://art/audio/talon_02.ogg"),
+	preload("res://art/audio/talon_03.ogg")
 ]
 
 static var skins := {}
@@ -84,6 +86,9 @@ var head_tilt := 0.0
 var focus: Marker3D
 var state := State.HUNT
 var age := 0.0
+var duct: DUCT
+var entry_yaw := 0.0
+var touched_down := false
 var health := FLASH_HEALTH
 var effects: EFFECTS
 var hit_reaction := 0.0
@@ -239,6 +244,90 @@ func _ready() -> void:
 	set_volume(0.8)
 
 
+func enter_duct(vent: DUCT) -> void:
+	duct = vent
+	state = State.EMERGE
+	focus.remove_from_group("photo_focus_targets")
+	model.hide()
+	# Clear the narrow side of a ceiling hatch before turning broadside.
+	entry_yaw = snappedf(rotation.y, PI) if duct.overhead else duct.rotation.y
+	update_entry(0.0)
+	reset_physics_interpolation()
+
+
+func exposed() -> bool:
+	return state != State.EMERGE or focus.is_in_group("photo_focus_targets")
+
+
+func update_entry(delta: float) -> void:
+	# The doors and the rig read the same physics clock, including on pause.
+	var t := duct.timer
+	var drop_time := .64 if duct.overhead else .55
+	var flight := clampf((t - DUCT.RELEASE) / drop_time, 0.0, 1.0)
+	var reach := smoothstep(.19, .51, t)
+	var crouch := 1.0 - smoothstep(.32, .64, t)
+	var touchdown := t - DUCT.RELEASE - drop_time
+	var absorption := sin(PI * clampf(touchdown / .19, 0.0, 1.0))
+	var tuck := sin(PI * flight)
+	var brace := crouch + absorption
+	if duct.overhead:
+		position = duct.landing
+		position.y = (duct.position.y - .914 - .297*reach) * (1.0 - flight*flight)
+	else:
+		var runout := .19 + .71*reach + .99*flight
+		position = duct.position + duct.outward*runout
+		position.y = (duct.position.y - .455 + .11*flight) * (1.0 - flight*flight)
+	var toward := observer.global_position - position
+	var turn := smoothstep(.44 if duct.overhead else .18, .97, flight)
+	rotation.y = lerp_angle(entry_yaw, atan2(toward.x,toward.z), turn)
+	pelvis.position = pelvis_home + Vector3(.036*lead*tuck, -.037-.172*brace+.042*tuck, 0)
+	pelvis.rotation = Vector3(0, .14*lead*tuck, -.13*lead*tuck)
+	var pitch := .22 + .53*brace + .14*tuck
+	chest.rotation = Vector3(pitch - .22*hit_reaction, -.25*lead*tuck, .12*lead*absorption)
+	head.rotation = Vector3(-pitch + .32*crouch - .23*hit_reaction, .18*lead*tuck, -.19*lead*reach*crouch)
+	jaw.rotation.x = .042 + .26*tuck + .31*mouth_opening()
+	for i in legs.size():
+		var leg := legs[i]
+		var side := leg.side
+		var trail := .84 + .16*side*lead
+		pose_ear(i,delta,.48*crouch,.24*tuck-.33*absorption,.82*crouch+.48*absorption,0)
+		var lift := .143*tuck*trail + (.43*crouch if duct.overhead else 0.0)
+		leg.plant = to_global(leg.home + Vector3(side*.085*brace, lift, .16*side*lead*tuck))
+		leg.plant_yaw = rotation.y + side*.18
+		plant_leg(leg)
+		pose_arm(i, 0.0)
+		# The hands brace against the sill, swing out during the drop, and
+		# take some of the weight as the knees compress on contact.
+		var grip := Vector3(side*.47, .34 if not duct.overhead else .77, .42)
+		var spread := Vector3(side*.75, .74+.31*trail, .34)
+		var palm := grip.lerp(spread, smoothstep(.0,.4,flight))
+		palm = palm.lerp(Vector3(side*.36,.235,.48), smoothstep(.5,1.0,flight))
+		var weight := 1.0 - smoothstep(.058,.19,touchdown)
+		guide_hand(i, to_global(palm), Basis(Vector3.UP,rotation.y)*Basis(Vector3.RIGHT,.42), weight)
+		leg.palm.plant = hands[i].global_position
+		leg.palm.plant_yaw = rotation.y
+	# Show the compressed body behind the still-closed slats. Hold autofocus
+	# and damage until the doors have cleared the lens-to-subject path.
+	model.visible = t >= DUCT.RATTLE + .035
+	var clearance := (focus.global_position - duct.position).dot(duct.outward)
+	if not exposed() and t >= DUCT.RELEASE and clearance >= DUCT.DEPTH:
+		focus.add_to_group("photo_focus_targets")
+		if random.randf() < .67:
+			play_voice(VOICES.CHATTER, false)
+	if touchdown >= 0.0 and not touched_down:
+		touched_down = true
+		claws.stream = TOUCHDOWN
+		claws.volume_db = voice_gain - 1.0
+		claws.pitch_scale = vocal_pitch
+		if DisplayServer.get_name() != "headless":
+			claws.play()
+	if touchdown >= .19:
+		position = duct.landing
+		duct = null
+		state = State.HUNT
+		age = 0.0
+
+
 func apply_materials() -> void:
 	var names := ["Gremlin Hide", "Gremlin Ear", "Gremlin Iris"]
 	for index in range(names.size()):
@@ -325,6 +414,9 @@ func _physics_process(delta: float) -> void:
 	if effects:
 		effects.advance(delta, self)
 	hit_reaction *= exp(-10.0 * delta)
+	if state == State.EMERGE:
+		update_entry(delta)
+		return
 	var toward := observer.global_position - global_position
 	toward.y = 0.0
 	var distance := toward.length()
@@ -352,7 +444,7 @@ func ensure_effects() -> void:
 
 
 func receive_flash(damage: float, point: Vector3) -> bool:
-	if state == State.FALL or damage <= 0.0:
+	if state == State.FALL or not exposed() or damage <= 0.0:
 		return false
 	health = maxf(0.0, health - damage)
 	ensure_effects()
@@ -376,6 +468,13 @@ func collapse() -> void:
 		return
 	health = 0.0
 	var lunging := state == State.STRIKE and leap
+	# Rebase the rig onto the floor without moving a single joint. A lethal
+	# airborne exposure carries its remaining height through the fall.
+	var height := position.y if state == State.EMERGE else 0.0
+	if height > 0.0:
+		position.y = 0.0
+		pelvis.position.y += height / scale.y
+	duct = null
 	state = State.FALL
 	fall_origin = pelvis.position
 	for leg in legs:
@@ -384,7 +483,7 @@ func collapse() -> void:
 	fall_style = random.randi_range(Fall.ARCH, Fall.SPIN)
 	if lunging and random.randf() < .65:
 		fall_style = Fall.BUCKLE
-	impact_time = random.randf_range(.325,.395)
+	impact_time = maxf(random.randf_range(.325,.395), sqrt(height * .145))
 	fall_turn = fall_side * random.randf_range(.09,.44)
 	fall_roll = random.randf_range(.10,.31) * fall_side
 	var forward := 1.0 if fall_style == Fall.BUCKLE else -1.0
@@ -405,6 +504,7 @@ func collapse() -> void:
 	focus.remove_from_group("photo_focus_targets")
 	screech(true)
 	claws.stop()
+	claws.position = Vector3.ZERO
 	claws.stream = IGNITION
 	claws.pitch_scale = random.randf_range(0.93, 1.06)
 	claws.volume_db = voice_gain - 0.5
@@ -862,7 +962,8 @@ func update_limbs() -> void:
 		if impact and walking > 0.2 and position.distance_squared_to(observer.position) < 49.0 and DisplayServer.get_name() != "headless":
 			claws.global_position = leg.palm.plant if on_hands > 0.71 else leg.plant
 			claws.stream = CLAW_STEPS[random.randi_range(0, CLAW_STEPS.size() - 1)]
-			claws.pitch_scale = random.randf_range(1.15, 1.35)
+			claws.volume_db = voice_gain - 11.5
+			claws.pitch_scale = random.randf_range(.94, 1.13)
 			claws.play()
 
 

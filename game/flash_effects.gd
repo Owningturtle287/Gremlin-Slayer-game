@@ -86,11 +86,11 @@ func impact(point: Vector3, subject: CharacterBody3D) -> void:
 		emit_at(point, Kind.SMOKE, random.randf_range(.72,1.16))
 	if DisplayServer.get_name() != "headless":
 		thud = AudioStreamPlayer3D.new()
-		thud.stream = subject.CLAW_STEPS[random.randi_range(0,subject.CLAW_STEPS.size()-1)]
+		thud.stream = preload("res://art/audio/body_fall.ogg")
 		thud.bus = &"Station"
 		thud.unit_size = 4.0
 		thud.max_distance = 14.0
-		thud.pitch_scale = random.randf_range(.52,.67)
+		thud.pitch_scale = random.randf_range(.84,1.04)
 		thud.volume_db = subject.voice_gain - 4.0
 		add_child(thud)
 		thud.global_position = point

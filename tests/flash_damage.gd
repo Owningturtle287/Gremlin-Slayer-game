@@ -183,11 +183,11 @@ func test_voices(victim: Gremlin) -> void:
 		"clear line restores presence")
 	victim.position = original
 	var bank = Gremlin.VOICES
-	var calls: Array = bank.CACKLES + bank.TAUNTS + bank.LEAPS + bank.SWIPES + bank.SCREECHES + bank.DEATH_CRIES
-	check(calls.size() == 22 and calls.size() == bank.KEYS.size(), "voice bank and jaw timing count")
+	var calls: Array = bank.CACKLES + bank.TAUNTS + bank.LEAPS + bank.SWIPES + bank.SCREECHES + bank.DEATH_CRIES + bank.CHATTER
+	check(calls.size() == 25 and calls.size() == bank.KEYS.size(), "voice bank and jaw timing count")
 	for clip: AudioStream in calls:
 		check(absf(bank.KEYS[clip].length() * 0.04 - clip.get_length()) < 0.085, "voice timing without baked echoes")
-	for family in [bank.CACKLES, bank.TAUNTS, bank.LEAPS, bank.SWIPES]:
+	for family in [bank.CACKLES, bank.TAUNTS, bank.LEAPS, bank.SWIPES, bank.CHATTER]:
 		var previous: AudioStream
 		for i in 12:
 			victim.play_voice(family, family == bank.LEAPS or family == bank.SWIPES)
@@ -198,11 +198,25 @@ func test_voices(victim: Gremlin) -> void:
 			previous = current
 
 
-func hit_series(region: String, expected: float, count: int, aimed: bool) -> void:
+func landed_target() -> Gremlin:
+	session.until_spawn = 100.0
 	if session.living.is_empty():
-		session.spawn(session.OPENING)
+		for frame in 205:
+			session._physics_process(DT)
+		session.spawn(game.station.ducts.front())
 	var enemy: Gremlin = session.living[0]
 	enemy.set_physics_process(false)
+	for frame in 82:
+		if enemy.state == Gremlin.State.HUNT:
+			break
+		session._physics_process(DT)
+		enemy._physics_process(DT)
+	check(enemy.state == Gremlin.State.HUNT, "land before testing region damage")
+	return enemy
+
+
+func hit_series(region: String, expected: float, count: int, aimed: bool) -> void:
+	var enemy := landed_target()
 	var point := enemy.focus.global_position
 	if region == "chest":
 		point = enemy.chest.to_global(Vector3(0, 0.19, 0.07))
@@ -258,8 +272,7 @@ func run() -> void:
 	hit_series("chest", 100.0, 3, false)
 	hit_series("head", 150.0, 2, true)
 	hit_series("leg", 50.0, 6, false)
-	session.spawn(session.OPENING)
-	var victim: Gremlin = session.living[0]
+	var victim := landed_target()
 	test_voices(victim)
 	var aim := eye.looking_at(victim.focus.global_position)
 	rig.sight_shift = Vector2(0.0, -Profile.HIP_HALF * 0.6)

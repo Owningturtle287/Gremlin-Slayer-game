@@ -21,7 +21,6 @@ const DEPTH := 14.0
 const DOOR := 2.0
 
 var station: Node3D
-var entries: Array[Vector3] = []
 
 
 static func center(col: int, row: int) -> Vector3:
@@ -69,9 +68,6 @@ func build(level: Node3D) -> void:
 			if col < 1 and row < 4:
 				signboard(cross_portal(row,col), -PI/2, ROOMS[row][col+2], name)
 			interior(p, row, col, name)
-			for offset in [Vector3(-6.45,0,0),Vector3(6.45,0,0),Vector3(0,0,4.95),Vector3(0,0,-4.95)]:
-				if (row != 4 or offset.z >= 0) and station.paths.walkable(p + offset):
-					entries.append(p + offset)
 	station.section = -1
 	station = null
 
